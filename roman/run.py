@@ -24,8 +24,9 @@ def load():
 def save(st):
     with open(STATE, "w") as f: json.dump(st, f)
 
-def notify(msg):
+def notify(msg, important=False):
     print("NOTIFY:", msg)
+    if not important and C.NOTIFY != "all": return      # quiet mode: Roman doesn't talk unless it matters
     tok, owner = os.environ.get("TELEGRAM_BOT_TOKEN"), os.environ.get("TELEGRAM_CHAT_ID")
     if tok and owner: TG.send(tok, owner, "Roman: " + msg)
     if C.NTFY_TOPIC:
@@ -130,7 +131,7 @@ def step(st, fetch, now, rng, titles_fn=lambda s: [], holdings_fn=lambda e: {}, 
     st["peak"] = max(st["peak"], eq)
     if eq <= 0:
         st["dead"] = True; st["positions"] = {}; st["cash"] = 0
-        notify("Roman has died. Account hit zero. He will not come back.")
+        notify("Roman has died. Account hit zero. He will not come back.", important=True)
         return st
     # entries: the whole universe plus everything Roman found himself
     taken = {s["sym"] for s in st["shadow"]}

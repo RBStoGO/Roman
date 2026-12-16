@@ -14,7 +14,10 @@ def poll(st, token, owner, reply_fn):
     except Exception as e:
         print("TELEGRAM: could not reach Telegram:", e); return
     if not res.get("ok"):
-        print("TELEGRAM: Telegram refused the token ->", res.get("description", res)); return
+        d = str(res.get("description", res))
+        print("TELEGRAM: the instant-reply helper is handling chat (webhook active) - fine." if "webhook" in d.lower()
+              else "TELEGRAM: Telegram refused the token -> " + d)
+        return
     print(f"TELEGRAM: connected, {len(res.get('result', []))} new message(s), chat id {'set' if owner else 'NOT set yet'}")
     for u in res.get("result", []):
         st["tg_offset"] = u["update_id"] + 1
