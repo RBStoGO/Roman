@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Roman</title>
+<link rel="manifest" href="manifest.webmanifest"><link rel="apple-touch-icon" href="icon-192.png"><meta name="theme-color" content="#0f1419"><meta name="apple-mobile-web-app-capable" content="yes">
+<style>
+body{font-family:system-ui,sans-serif;margin:0;background:#0f1419;color:#e6e6e6}
+header{padding:12px 16px;background:#1a222c;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px}
+h1{margin:0;font-size:20px} .pill{padding:4px 10px;border-radius:12px;background:#2a3544;font-size:13px}
+.bad{background:#7a2323}.good{background:#1f6b3a}
+main{padding:12px;display:grid;gap:12px;grid-template-columns:repeat(auto-fit,minmax(300px,1fr))}
+.card{background:#1a222c;border-radius:10px;padding:12px}
+.card h2{margin:0 0 8px;font-size:15px;color:#9bb}
+canvas{width:100%;height:120px;display:block}
+table{width:100%;border-collapse:collapse;font-size:13px} td,th{padding:3px 4px;text-align:left}
+#chat{height:200px;overflow:auto;font-size:14px;background:#0f1419;padding:8px;border-radius:6px}
+input{width:62%;padding:8px;border-radius:6px;border:0} button{padding:8px 10px;border-radius:6px;border:0;background:#2f6fed;color:#fff}
+.log{font-size:12px;max-height:220px;overflow:auto;white-space:pre-wrap}
+</style></head><body>
+<header><h1>Roman</h1><span id="status" class="pill">loading...</span><span id="eq" class="pill"></span><span id="life" class="pill"></span></header>
+<main>
+<section class="card"><h2>Chat with Roman</h2><div id="chat"></div>
+<input id="msg" placeholder="Ask Roman anything..."><button id="send">Send</button><button id="call">Voice call</button>
+<details style="margin-top:8px"><summary>Smarter chat: add your free AI keys (stay on this device only)</summary>
+<p style="font-size:12px">Gemini key <input id="gk" type="password" style="width:60%"><br>Groq key <input id="qk" type="password" style="width:60%"><br><button id="savekeys">Save</button> <span id="brain"></span></p></details></section>
+<section class="card"><h2>Positions</h2><table id="pos"></table></section>
+<section class="card"><h2>Recent trades</h2><table id="trades"></table></section>
+<section class="card"><h2>Market money (banks, fear, bonds)</h2><div id="climate" class="log"></div></section>
+<section class="card"><h2>Groups working + stocks Roman found himself</h2><div id="watch" class="log"></div></section>
+<section class="card"><h2>What Roman has learned (coin-flip lessons)</h2><div id="learn" class="log"></div></section>
+<section class="card"><h2>People Roman watches (public news only)</h2><div id="people" class="log"></div></section>
+<section class="card"><h2>Team notes (what the researchers and checkers said)</h2><div class="log" id="log"></div></section>
+<section class="card" style="grid-column:1/-1"><h2>Charts (price line, volume bars) - checked every 5 minutes</h2><div id="charts" style="display:grid;gap:10px;grid-template-columns:repeat(auto-fit,minmax(280px,1fr))"></div></section>
+</main>
+<script>
+let S=null, lastLoad=0;
+const $=id=>document.getElementById(id), money=n=>"$"+Number(n).toLocaleString(undefined,{maximumFractionDigits:2});
+async function load(){
+  try{
+    const r=await fetch("state.json?t="+Date.now(),{cache:"no-store"}); S=await r.json(); lastLoad=Date.now(); render();
+    const age=(Date.now()-new Date(S.updated+"Z"))/60000;
+    if(S.updated && age>15){ $("status").textContent="stale ("+Math.round(age)+" min old) - refreshing"; $("status").className="pill bad"; setTimeout(load,30000); }
+  }catch(e){ $("status").textContent="can't load data - retrying"; $("status").className="pill bad"; setTimeout(load,30000); }
+}
+function equity(){ return S.cash+Object.values(S.positions).reduce((a,p)=>a+p.qty*p.last,0); }
+function render(){
+  const eq=equity(); $("eq").textContent="Equity "+money(eq)+" ("+((eq/S.start-1)*100).toFixed(2)+"%)";
+  $("life").textContent=S.dead?"Roman is DEAD":"Alive - "+money(eq)+" of life left"; $("life").className="pill "+(S.dead?"bad":"good");
+  if(!S.dead){$("status").textContent="updated "+(S.updated||"never")+" UTC"; $("status").className="pill";}
+  $("pos").innerHTML="<tr><th>Symbol</th><th>Qty</th><th>Entry</th><th>Now</th><th>P/L</th></tr>"+Object.entries(S.positions).map(([k,p])=>`<tr><td>${k}</td><td>${p.qty.toFixed(3)}</td><td>${p.entry.toFixed(2)}</td><td>${p.last.toFixed(2)}</td><td>${((p.last/p.entry-1)*100).toFixed(1)}%</td></tr>`).join("");
+  $("trades").innerHTML=S.trades.slice(-12).reverse().map(t=>`<tr><td>${t.t.slice(5,16)}</td><td>${t.side}</td><td>${t.sym}</td><td>${t.price.toFixed(2)}</td><td>${t.pnl!==undefined?money(t.pnl):""}</td></tr>`).join("");
+  $("log").textContent=(S.lessons?"LESSONS ROMAN WROTE FOR HIMSELF:\n"+S.lessons+"\n\n----\n\n":"")+S.log.slice(-15).reverse().join("\n\n");
+  const bs=S.brain_status; $("brain").textContent=bs&&bs.providers.length?"Roman's own AI: "+bs.providers.join(", ")+" (calls today: "+Object.entries(bs.used_today).map(([k,v])=>k+" "+v).join(", ")+")":"Roman's own AI: not connected yet (he runs on rules)";
+  const c=S.climate||{}; $("climate").textContent=c.note?((c.risk_on?"RISK-ON: ":"RISK-OFF (Roman won't buy): ")+c.note):"waiting for first update";
+  $("watch").textContent=(S.groups||[]).slice(0,5).map(g=>`${g.etf}: ${(g.ret60*100).toFixed(1)}% over 60d, volume x${g.vol_trend.toFixed(2)}`).join("\n")+"\n\n"+Object.entries(S.watch||{}).map(([k,w])=>`${k} - ${w.reason}`).join("\n");
+  const ex=S.experiment||{}, row=(n,e)=>e?`${n}: ${e.n} trades, ${(100*e.w/e.n).toFixed(0)}% won, avg ${(100*e.sum/e.n).toFixed(2)}%`:`${n}: none finished yet`;
+  $("learn").textContent=row("Heads (real)",ex.real)+"\n"+row("Tails (skipped, tracked)",ex.shadow)+"\n\nReason -> win rate\n"+Object.entries(S.learn||{}).map(([k,d])=>`${k}: ${(100*d.w/d.n).toFixed(0)}% of ${d.n}`).join("\n");
+  const pp=S.people||{track:{},pending:[]}; $("people").textContent=(Object.entries(pp.track).map(([k,d])=>`${k}: ${d.n} past signals, ${(100*d.w/d.n).toFixed(0)}% right -> ${d.n>=10&&d.w/d.n>=0.55&&d.sum>0?"TRUSTED":"still learning"}`).join("\n")||"No scored signals yet - Roman is collecting examples.")+"\n\nFollowing now: "+pp.pending.length+" signals";
+  $("charts").innerHTML=""; for(const [sym,c] of Object.entries(S.charts)){ const d=document.createElement("div"); d.innerHTML=`<b>${sym}</b> ${c.close[c.close.length-1]}<canvas width=300 height=120></canvas>`; $("charts").appendChild(d); draw(d.querySelector("canvas"),c); }
+}
+function draw(cv,c){ const x=cv.getContext("2d"),w=cv.width,h=cv.height,n=c.close.length; if(!n)return;
+  const mn=Math.min(...c.close),mx=Math.max(...c.close),vm=Math.max(...c.vol)||1;
+  x.fillStyle="#2a3544"; c.vol.forEach((v,i)=>{x.fillRect(i*w/n,h-(v/vm)*h*0.3,w/n-1,(v/vm)*h*0.3)});
+  x.strokeStyle="#4ade80"; x.beginPath(); c.close.forEach((p,i)=>{const px=i*w/n,py=h*0.7-((p-mn)/((mx-mn)||1))*h*0.65; i?x.lineTo(px,py):x.moveTo(px,py)}); x.stroke(); }
+// ---- chat (simple, answers from Roman's own numbers)
+const KEYS={g:localStorage.getItem("gk")||"",q:localStorage.getItem("qk")||""}; $("gk").value=KEYS.g; $("qk").value=KEYS.q;
+$("savekeys").onclick=()=>{localStorage.setItem("gk",$("gk").value.trim());localStorage.setItem("qk",$("qk").value.trim());KEYS.g=$("gk").value.trim();KEYS.q=$("qk").value.trim();say("Roman","Keys saved on this device. Chat will use them now.")};
+const SYS="You are Roman, a paper-trading bot. Talk like a friendly Australian mate: short, simple sentences, no jargon. Only use the facts in the data. If you don't know, say so. You cannot place trades on command and never tell anyone to use real money. Be honest about losses.";
+function ctx(){const eq=equity();return JSON.stringify({alive:!S.dead,equity:Math.round(eq*100)/100,start:S.start,positions:Object.fromEntries(Object.entries(S.positions).map(([k,p])=>[k,+(p.last/p.entry-1).toFixed(4)])),last_trades:S.trades.slice(-5),market:(S.climate||{}).note,lessons:(S.lessons||"").slice(0,500),team_notes:S.log.slice(-3)})}
+async function gemModel(){let m=sessionStorage.getItem("gm"); if(m)return m; const r=await fetch(`https://generativelanguage.googleapis.com/v1beta/models?key=${KEYS.g}&pageSize=200`); const j=await r.json();
+  const ok=(j.models||[]).filter(x=>(x.supportedGenerationMethods||[]).includes("generateContent")&&/flash/.test(x.name)&&!/image|tts|live|audio|embedding/.test(x.name)).map(x=>x.name.split("/")[1]).sort((a,b)=>(/lite/.test(b)-/lite/.test(a))||a.localeCompare(b));
+  m=ok[0]||"gemini-flash-lite-latest"; sessionStorage.setItem("gm",m); return m;}
+async function llmAsk(q){ if(!S)return null; const body=ctx()+"\n\nThey said: "+q;
+  if(KEYS.g){try{const m=await gemModel(); const r=await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${m}:generateContent?key=${KEYS.g}`,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({systemInstruction:{parts:[{text:SYS}]},contents:[{role:"user",parts:[{text:body}]}],generationConfig:{maxOutputTokens:300}})}); if(r.ok){const j=await r.json(); return j.candidates[0].content.parts.map(p=>p.text||"").join("")} else if(r.status>=400&&r.status<500)sessionStorage.removeItem("gm");}catch(e){}}
+  if(KEYS.q){try{const r=await fetch("https://api.groq.com/openai/v1/chat/completions",{method:"POST",headers:{"Content-Type":"application/json","Authorization":"Bearer "+KEYS.q},body:JSON.stringify({model:"llama-3.3-70b-versatile",messages:[{role:"system",content:SYS},{role:"user",content:body}],max_tokens:300})}); if(r.ok){const j=await r.json(); return j.choices[0].message.content}}catch(e){}}
+  return null;}
+function say(who,t,speak){ const d=document.createElement("div"); d.innerHTML=`<b>${who}:</b> `; d.appendChild(document.createTextNode(t)); $("chat").appendChild(d); $("chat").scrollTop=1e9; if(speak&&who==="Roman")speakIt(t); }
+function reply(q){ q=q.toLowerCase(); if(!S)return "Give me a sec, still loading.";
+  const eq=equity(), pos=Object.keys(S.positions);
+  if(S.dead)return "Mate, I'm dead. The account hit zero and I can't come back.";
+  if(/how.*(doing|going)|status|balance|money|life/.test(q))return `I've got ${money(eq)} left, that's ${((eq/S.start-1)*100).toFixed(1)}% vs where I started. ${pos.length} open trades.`;
+  if(/position|holding|own/.test(q))return pos.length?"I'm holding "+pos.join(", ")+".":"Nothing right now. Waiting for a good one.";
+  if(/why|last trade|bought/.test(q)){const l=S.log.filter(x=>x.includes("BUY")).pop();return l?l:"Haven't made a trade yet. Everything's got to pass my team first.";}
+  if(/loss|lost|down/.test(q)){const l=S.trades.filter(t=>t.pnl<0).reduce((a,t)=>a+t.pnl,0);return "I've lost "+money(-l)+" on closed trades so far.";}
+  if(/hello|hi|g'?day/.test(q))return "G'day! Roman here. Ask me how I'm going.";
+  return "Try asking how I'm going, what I'm holding, or why I bought something.";
+}
+async function send(t,speak){ if(!t)return; say("You",t); const a=await llmAsk(t); say("Roman",a||reply(t),speak); }
+$("send").onclick=()=>{send($("msg").value);$("msg").value=""}; $("msg").onkeydown=e=>{if(e.key==="Enter")$("send").click()};
+// ---- voice (browser built-in, Australian English if your device has it)
+function speakIt(t){ if(!window.speechSynthesis)return; const u=new SpeechSynthesisUtterance(t); u.lang="en-AU"; const v=speechSynthesis.getVoices().find(v=>v.lang==="en-AU"); if(v)u.voice=v; speechSynthesis.cancel(); speechSynthesis.speak(u); }
+let rec=null;
+$("call").onclick=()=>{ const SR=window.SpeechRecognition||window.webkitSpeechRecognition;
+  if(!SR){say("Roman","Voice calls need Chrome or Safari, mate.");return}
+  if(rec){rec.stop();rec=null;$("call").textContent="Voice call";return}
+  rec=new SR(); rec.lang="en-AU"; rec.continuous=true; rec.onresult=e=>{const t=e.results[e.results.length-1][0].transcript; send(t,true)};
+  rec.onend=()=>{if(rec)rec.start()}; rec.start(); $("call").textContent="Hang up"; speakIt("G'day, Roman here. What do you want to know?"); };
+if("serviceWorker" in navigator)navigator.serviceWorker.register("sw.js");
+load(); setInterval(load,5*60*1000);
+</script></body></html>

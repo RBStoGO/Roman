@@ -1,0 +1,29 @@
+"""Chatting with Roman (Telegram uses this). Chat can answer questions but can never place trades."""
+from . import agents as A
+
+SYSTEM = ("You are Roman, a paper-trading bot. Talk like a friendly Australian mate: short, simple sentences, no jargon. "
+          "Only use the facts given in the data. If you don't know, say so. You cannot place trades on command and you never tell anyone to use real money. "
+          "Be honest about losses.")
+
+def rules_reply(st, q):
+    q = q.lower(); eq = A.equity(st); pos = list(st["positions"])
+    if st["dead"]: return "Mate, I'm dead. The account hit zero and I can't come back."
+    if any(w in q for w in ("hello", "hi", "g'day", "gday")): return "G'day! Roman here. Ask me how I'm going."
+    if any(w in q for w in ("position", "holding", "own")): return "I'm holding " + ", ".join(pos) + "." if pos else "Nothing right now. Waiting for a good one."
+    if any(w in q for w in ("why", "last trade", "bought")):
+        buys = [x for x in st["log"] if "BUY" in x]
+        return buys[-1][:600] if buys else "Haven't made a trade yet. Everything has to pass my team first."
+    if any(w in q for w in ("lesson", "learn")): return st.get("lessons") or "Still collecting examples. Ask me again in a few days."
+    return f"I've got ${eq:,.2f} left, {((eq / st['start'] - 1) * 100):+.1f}% since the start. {len(pos)} open trades."
+
+def context(st):
+    eq = A.equity(st)
+    return {"alive": not st["dead"], "equity": round(eq, 2), "start": st["start"], "open_positions": {k: round(p["last"] / p["entry"] - 1, 4) for k, p in st["positions"].items()},
+            "last_trades": [{"sym": t["sym"], "side": t["side"], "price": round(t["price"], 2), "pnl": round(t.get("pnl", 0), 2)} for t in st["trades"][-5:]],
+            "market": st.get("climate", {}).get("note"), "learned": st.get("lessons", "")[:500], "heads_vs_tails": st.get("experiment", {}),
+            "recent_team_notes": [x[:300] for x in st["log"][-3:]]}
+
+def chat_reply(st, ask_fn, now, q):
+    import json
+    text = ask_fn(st, [{"role": "system", "content": SYSTEM}, {"role": "user", "content": "Data: " + json.dumps(context(st)) + "\n\nThey said: " + q[:500]}], now, 300)
+    return text or rules_reply(st, q)
