@@ -1,5 +1,9 @@
 import os
-START_CASH = float(os.environ.get("ROMAN_START_CASH", "100000"))  # set 100 for the $100 version
+def _num(name, default):
+    """Empty or bad values (GitHub passes '' when a variable isn't set) fall back to the default."""
+    try: return float(os.environ.get(name) or default)
+    except ValueError: return float(default)
+START_CASH = _num("ROMAN_START_CASH", 100000)  # set 100 for the $100 version
 POSITION_PCT = 0.10      # each trade uses at most 10% of equity
 STOP_LOSS = 0.08
 TAKE_PROFIT = 0.16
