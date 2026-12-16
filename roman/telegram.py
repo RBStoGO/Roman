@@ -12,7 +12,10 @@ def poll(st, token, owner, reply_fn):
     """Checks for new messages (called every 5-minute heartbeat). Only the owner's chat gets answers."""
     try: res = call(token, "getUpdates", offset=st["tg_offset"], timeout=0, allowed_updates=["message"])
     except Exception as e:
-        print("telegram poll failed", e); return
+        print("TELEGRAM: could not reach Telegram:", e); return
+    if not res.get("ok"):
+        print("TELEGRAM: Telegram refused the token ->", res.get("description", res)); return
+    print(f"TELEGRAM: connected, {len(res.get('result', []))} new message(s), chat id {'set' if owner else 'NOT set yet'}")
     for u in res.get("result", []):
         st["tg_offset"] = u["update_id"] + 1
         m = u.get("message") or {}

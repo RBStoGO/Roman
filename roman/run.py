@@ -36,9 +36,16 @@ def notify(msg):
             print("notify failed", e)
 
 def market_open(now):
-    """US stock market: 9:30am-4pm New York time, Mon-Fri (handles summer/winter time). `now` is UTC."""
+    """US stocks, New York time (handles summer/winter). `now` is UTC.
+    23x5: Sunday 9pm -> Friday 8pm, with a pause 8-9pm Monday-Thursday. 'regular': 9:30am-4pm Mon-Fri."""
     et = now.replace(tzinfo=dt.timezone.utc).astimezone(ZoneInfo("America/New_York"))
-    return et.weekday() < 5 and (9 * 60 + 30) <= et.hour * 60 + et.minute < 16 * 60
+    wd, m = et.weekday(), et.hour * 60 + et.minute
+    if C.STOCK_HOURS == "regular":
+        return wd < 5 and 9 * 60 + 30 <= m < 16 * 60
+    if wd == 6: return m >= 21 * 60                       # Sunday: opens 9pm
+    if wd <= 3: return not (20 * 60 <= m < 21 * 60)       # Mon-Thu: nightly 8-9pm pause
+    if wd == 4: return m < 20 * 60                        # Friday: closes 8pm
+    return False                                          # Saturday
 
 def trading_allowed(sym, now):
     kind = UNIVERSE.get(sym, ("stock",))[0]
@@ -189,6 +196,7 @@ def main():
     st = load()
     st = step(st, D.history, now, random.Random(), D.news, D.holdings, D.screener, D.institutional_change, D.person_news, D.insider_net, LLM.ask)
     tok = os.environ.get("TELEGRAM_BOT_TOKEN")
+    if not tok: print("TELEGRAM: no bot token found (secret TELEGRAM_BOT_TOKEN missing or not passed in roman.yml)")
     if tok:
         TG.poll(st, tok, os.environ.get("TELEGRAM_CHAT_ID", ""), lambda q: CH.chat_reply(st, LLM.ask, now, q))
     st["brain_status"] = LLM.status(st)

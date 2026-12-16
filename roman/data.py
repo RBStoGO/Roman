@@ -1,10 +1,25 @@
 import xml.etree.ElementTree as ET
+def with_latest(rows, price):
+    """Swap the newest bar's close for a fresher price (e.g. overnight). Ignores crazy jumps (bad data)."""
+    if not rows or not price or price <= 0: return rows
+    c, v = rows[-1]
+    if abs(price / c - 1) > 0.25: return rows
+    return rows[:-1] + [(price, v)]
+
 def history(sym, period="max"):
-    """Returns list of (close, volume). Needs internet + yfinance."""
+    """Returns list of (close, volume). Needs internet + yfinance. For recent data, the last price includes
+    pre-market, after-hours and overnight trading when Yahoo has it."""
     import yfinance as yf
-    df = yf.Ticker(sym).history(period=period, auto_adjust=True)
-    df = df.dropna(subset=["Close"])
-    return [(float(c), float(v)) for c, v in zip(df["Close"], df["Volume"])]
+    t = yf.Ticker(sym)
+    df = t.history(period=period, auto_adjust=True).dropna(subset=["Close"])
+    rows = [(float(c), float(v)) for c, v in zip(df["Close"], df["Volume"])]
+    if period != "max" and rows:
+        try:
+            q = t.history(period="1d", interval="5m", prepost=True).dropna(subset=["Close"])
+            if len(q): rows = with_latest(rows, float(q["Close"].iloc[-1]))
+        except Exception:
+            pass
+    return rows
 def news(sym, limit=10):
     import requests
     url = f"https://feeds.finance.yahoo.com/rss/2.0/headline?s={sym}&region=US&lang=en-US"

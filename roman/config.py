@@ -4,6 +4,8 @@ def _num(name, default):
     try: return float(os.environ.get(name) or default)
     except ValueError: return float(default)
 START_CASH = _num("ROMAN_START_CASH", 100000)  # set 100 for the $100 version
+# US stock hours: '23x5' = Nasdaq/NYSE Arca overnight trading (live since Dec 6, 2026), 'regular' = 9:30am-4pm only
+STOCK_HOURS = (os.environ.get("ROMAN_STOCK_HOURS") or "23x5").strip()
 POSITION_PCT = 0.10      # each trade uses at most 10% of equity
 STOP_LOSS = 0.08
 TAKE_PROFIT = 0.16
