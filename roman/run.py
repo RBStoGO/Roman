@@ -1,4 +1,5 @@
 import json, os, random, datetime as dt
+from zoneinfo import ZoneInfo
 from . import config as C, agents as A, data as D, signals as S, learn as L, discovery as X, people as P, llm as LLM, chat as CH, telegram as TG
 from .universe import UNIVERSE, all_symbols
 
@@ -35,7 +36,9 @@ def notify(msg):
             print("notify failed", e)
 
 def market_open(now):
-    return now.weekday() < 5 and (13 * 60 + 30) <= now.hour * 60 + now.minute < 20 * 60
+    """US stock market: 9:30am-4pm New York time, Mon-Fri (handles summer/winter time). `now` is UTC."""
+    et = now.replace(tzinfo=dt.timezone.utc).astimezone(ZoneInfo("America/New_York"))
+    return et.weekday() < 5 and (9 * 60 + 30) <= et.hour * 60 + et.minute < 16 * 60
 
 def trading_allowed(sym, now):
     kind = UNIVERSE.get(sym, ("stock",))[0]
