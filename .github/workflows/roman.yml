@@ -29,6 +29,8 @@ jobs:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
           ROMAN_START_CASH: ${{ vars.ROMAN_START_CASH }}
+          ROMAN_STOCK_HOURS: ${{ vars.ROMAN_STOCK_HOURS }}
+          ROMAN_NOTIFY: ${{ vars.ROMAN_NOTIFY }}
       - name: Save Roman's state
         run: |
           git config user.name "roman"
