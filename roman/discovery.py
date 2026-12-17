@@ -1,6 +1,7 @@
 """Researcher 1's hunting ground: find the groups that are working, then the stocks driving them."""
 
-SECTOR_ETFS = ["XLK", "XLE", "XLF", "XLV", "XLY", "XLP", "XLI", "XLB", "XLU", "XLRE", "XLC", "SMH", "XBI", "KRE"]
+SECTOR_ETFS = ["XLK", "XLE", "XLF", "XLV", "XLY", "XLP", "XLI", "XLB", "XLU", "XLRE", "XLC", "SMH", "XBI", "KRE",
+               "SOXX", "IGV", "ITA", "XME", "GDX", "URA", "LIT", "TAN", "ICLN", "XHB", "IYT", "KWEB"]
 MACRO = ["^VIX", "^TNX", "TLT", "KBE", "XLF", "KRE"]   # fear, yields, bonds, banks
 
 def _ret(h, n):
@@ -26,9 +27,10 @@ def contributors(weights, hist_by_sym):
         if r is not None: rows.append({"sym": s, "contrib": w * r, "ret60": r})
     return sorted(rows, key=lambda x: x["contrib"], reverse=True)
 
-def discover(st, live, fetch, holdings_fn, screener_fn, today, top_groups=3, per_group=6, extra=8, cap=30):
+def discover(st, live, fetch, holdings_fn, screener_fn, today, top_groups=5, per_group=8, extra=15, cap=60):
     """Runs once a day. Fills st['watch'] with stocks Roman found himself."""
-    if st.get("discovery_date") == today: return
+    if st.get("discovery_date") == today: return {}
+    old = set(st.get("watch", {}))
     groups = rank_groups(live)
     st["groups"] = groups[:8]
     watch = {}
@@ -46,8 +48,9 @@ def discover(st, live, fetch, holdings_fn, screener_fn, today, top_groups=3, per
             peers = [r["sym"] for r in rows if r["sym"] != row["sym"]][:5]
             watch[row["sym"]] = {"group": g["etf"], "peers": peers, "leader": k < 3,
                                  "reason": f"{g['etf']} up {g['ret60']:+.1%} in 60d; {row['sym']} is pushing it ({row['ret60']:+.1%})"}
-    for name in ("most_actives", "day_gainers"):
+    for name in ("most_actives", "day_gainers", "growth_technology_stocks", "small_cap_gainers", "undervalued_growth_stocks"):
         for s in screener_fn(name)[:extra]:
             watch.setdefault(s, {"group": name, "peers": [], "leader": False, "reason": f"showed up on Yahoo's {name} list"})
     st["watch"] = dict(list(watch.items())[:cap])
     st["discovery_date"] = today
+    return {k: v for k, v in st["watch"].items() if k not in old}

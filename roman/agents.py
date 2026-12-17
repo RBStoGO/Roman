@@ -67,8 +67,8 @@ def researcher_flow_news(sym, hist, titles, climate=None, people=None):
             "note": f"money {'in' if flow > 0 else 'out'}, volume x{vol_trend:.2f} vs avg, {wtxt}, news {ns}, liquid={liquid}; market: {climate['note']}; people: {people['note']}"}
 
 # ---- Checker 1: replay on the whole history, then past-trade coin-flip trials
-def checker_history(rets, rng):
-    st = S.backtest_stats(rets)
+def checker_history(rets, rng, stats=None):
+    st = stats or S.backtest_stats(rets)
     if st["n"] < C.MIN_PAST_TRADES or st["avg"] <= 0:
         return {"agent": "C1 history", "ok": False, "note": f"past trades {st['n']}, avg {st['avg']:+.2%} - not good enough"}
     flips = []

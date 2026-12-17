@@ -28,3 +28,18 @@ def backtest_stats(rets):
     n = len(rets)
     if n == 0: return {"n": 0, "win_rate": 0, "avg": 0}
     return {"n": n, "win_rate": sum(r > 0 for r in rets) / n, "avg": sum(rets) / n}
+
+def quant(closes, vols):
+    """Per-stock numbers for the dashboard: returns, annualised volatility, RSI, distance from 50-day average, volume vs normal."""
+    n = len(closes)
+    if n < 30: return None
+    r = lambda k: round(closes[-1] / closes[-1 - k] - 1, 4) if n > k else None
+    seg = [closes[i] / closes[i - 1] - 1 for i in range(max(1, n - 60), n)]
+    mu = sum(seg) / len(seg)
+    vol = (sum((x - mu) ** 2 for x in seg) / len(seg)) ** 0.5 * (252 ** 0.5)
+    d = [closes[i] - closes[i - 1] for i in range(n - 14, n)]
+    g, l = sum(x for x in d if x > 0) / 14, -sum(x for x in d if x < 0) / 14
+    rsi = 100.0 if l == 0 else 100 - 100 / (1 + g / l)
+    s50, va = sma(closes, 50, n - 1), sma(vols, 20, n - 1)
+    return {"r20": r(20), "r60": r(60), "vol": round(vol, 3), "rsi": round(rsi, 1),
+            "d50": round(closes[-1] / s50 - 1, 4) if s50 else None, "vx": round(vols[-1] / va, 2) if va else None}

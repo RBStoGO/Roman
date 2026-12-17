@@ -139,3 +139,44 @@ def lessons(st, ask_fn, now):
     text = ask_fn(st, [{"role": "system", "content": "You coach a paper-trading bot. In at most 5 short bullet points say what its own stats suggest it should do more or less of. Be honest if samples are too small. Plain words."},
                        {"role": "user", "content": json.dumps(data)}], now, 350)
     if text: st["lessons"] = text[:1200]
+
+
+def ideas(st, ask_fn, now):
+    """Once a day Roman brainstorms finance ideas on his own and posts them to the dashboard feed."""
+    from .ideas import add_idea
+    day = now.date().isoformat()
+    if st.get("ideas_date") == day: return
+    st["ideas_date"] = day
+    data = {"best_groups": [(g["etf"], round(g["ret60"], 3)) for g in st.get("groups", [])[:5]], "market": st.get("climate", {}).get("note"),
+            "already_watching": list(st.get("watch", {}))[:25], "lessons": st.get("lessons", "")[:400]}
+    text = ask_fn(st, [{"role": "system", "content": "You are a quant researcher. Suggest up to 3 specific ideas worth researching today (a stock, ETF, coin, or theme) with the reason, one line each, format 'SYMBOL: reason'. Plain words. Not financial advice."},
+                       {"role": "user", "content": json.dumps(data)}], now, 300)
+    for line in (text or "").splitlines()[:3]:
+        line = line.strip(" -*\u2022\t")
+        if ":" in line:
+            sym, why = line.split(":", 1)
+            add_idea(st, now.isoformat(timespec="minutes"), "ai", sym.strip()[:12], why.strip())
+
+import re as _re
+_NAME = _re.compile(r"^[A-Za-z][A-Za-z .'-]{2,39}$")
+_TICK = _re.compile(r"^[A-Z0-9.=^-]{1,12}$")
+
+def discover_people(st, ask_fn, now):
+    """Once a day Roman asks his AI which powerful people move markets that he isn't watching yet. Names are checked before use."""
+    from .people import all_people
+    day = now.date().isoformat()
+    if st.get("people_date") == day: return
+    st["people_date"] = day
+    known = all_people(st)
+    text = ask_fn(st, [{"role": "system", "content": 'List up to 5 powerful or wealthy public figures (CEOs, investors, politicians, central bankers) whose public actions move specific stocks or coins, who are NOT in the given list. Reply ONLY JSON: {"people":[{"name":"Full Name","last":"lastname","tickers":["TICKER"]}]}'},
+                       {"role": "user", "content": json.dumps({"already_watching": list(known)})}], now, 300)
+    j = _json(text) or {}
+    extra = st.setdefault("people_extra", {})
+    for p in (j.get("people") or [])[:5]:
+        try:
+            name, last = str(p.get("name", "")).strip(), str(p.get("last", "")).strip().lower()
+            tickers = [t for t in map(str, p.get("tickers", [])) if _TICK.match(t)][:3]
+        except Exception:
+            continue
+        if _NAME.match(name) and last and last in name.lower() and tickers and name not in known and len(extra) < 20:
+            extra[name] = {"last": last, "tickers": tickers, "query": name}

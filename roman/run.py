@@ -1,6 +1,8 @@
 import json, os, random, datetime as dt
+from concurrent.futures import ThreadPoolExecutor
 from zoneinfo import ZoneInfo
 from . import config as C, agents as A, data as D, signals as S, learn as L, discovery as X, people as P, llm as LLM, chat as CH, telegram as TG
+from .ideas import add_idea
 from .universe import UNIVERSE, all_symbols
 
 STATE = os.path.join(os.path.dirname(__file__), "..", "docs", "state.json")
@@ -11,7 +13,8 @@ def new_state():
             "watch": {}, "groups": [], "climate": {}, "discovery_date": None,
             "learn": {}, "learn_total": 0, "experiment": {}, "shadow": [],
             "people": {"pending": [], "track": {}, "seen": []},
-            "brain": LLM.new_brain(), "lessons": "", "lessons_date": None, "tg_offset": 0}
+            "brain": LLM.new_brain(), "lessons": "", "lessons_date": None, "tg_offset": 0,
+            "signals": {}, "quant": {}, "ideas": [], "ideas_date": None, "heavy_at": None, "people_extra": {}, "people_date": None}
 
 def load():
     base = new_state()
@@ -55,13 +58,25 @@ def trading_allowed(sym, now):
     return market_open(now)
 
 def log(st, msg):
-    st["log"] = (st["log"] + [msg])[-200:]
+    st["log"] = [str(x)[:700] for x in (st["log"] + [msg])[-40:]]
 
 def to_fetch(st):
     s = set(all_symbols()) | set(X.MACRO) | set(X.SECTOR_ETFS)
     for k, w in st["watch"].items():
         s.add(k); s.update(w["peers"])
     return sorted(s)
+
+def fetch_many(fetch, syms, period, workers=8):
+    """Downloads many symbols at once (8 at a time) so a run stays fast however many stocks Roman is watching."""
+    def one(s):
+        try: return s, fetch(s, period), None
+        except Exception as e: return s, None, e
+    out, errs = {}, {}
+    with ThreadPoolExecutor(max_workers=workers) as ex:
+        for s, r, e in ex.map(one, list(syms)):
+            if e is not None: errs[s] = e
+            elif r: out[s] = r
+    return out, errs
 
 def exit_reason(r, days):
     return "stop loss" if r <= -C.STOP_LOSS else "take profit" if r >= C.TAKE_PROFIT else "time exit" if days >= C.MAX_HOLD_DAYS else None
@@ -80,28 +95,25 @@ def manage_shadows(st, live, now):
             keep.append(s)
     st["shadow"] = keep
 
+def make_bt(full, today):
+    c, v = [x[0] for x in full], [x[1] for x in full]
+    rets = S.past_trades(c, v)
+    sample = [round(r, 4) for r in rets[::max(1, len(rets) // 40)][:40]]      # small, evenly spread sample of past trades
+    return {"date": today, "stats": S.backtest_stats(rets), "rets": sample, "years": round(len(full) / 252, 1)}
+
 def step(st, fetch, now, rng, titles_fn=lambda s: [], holdings_fn=lambda e: {}, screener_fn=lambda n: [], inst_fn=lambda s: 0.0, person_news_fn=lambda q: [], insider_fn=lambda s: 0.0, ask_fn=None):
     """One 5-minute heartbeat. `fetch(sym, period)` returns [(close, volume)]."""
     if st["dead"]: return st
     ts = now.isoformat(timespec="minutes")
-    live = {}
-    for sym in to_fetch(st):
-        try:
-            h = fetch(sym, "1y")
-            if h: live[sym] = h
-        except Exception as e:
-            log(st, f"{ts} data error {sym}: {e}")
+    today = now.date().isoformat()
+    live, errs = fetch_many(fetch, to_fetch(st), "1y")
+    for s, e in list(errs.items())[:5]: log(st, f"{ts} data error {s}: {e}")
     # Researcher 1 hunts for new stocks once a day (no permission needed)
     try:
-        X.discover(st, live, fetch, holdings_fn, screener_fn, now.date().isoformat())
-        for k, w in st["watch"].items():
-            if k not in live:
-                try: live[k] = fetch(k, "1y")
-                except Exception: pass
-            for p in w["peers"]:
-                if p not in live:
-                    try: live[p] = fetch(p, "1y")
-                    except Exception: pass
+        new = X.discover(st, live, fetch, holdings_fn, screener_fn, today)
+        for k, w in new.items(): add_idea(st, ts, "found", k, w["reason"])
+        need = {s for k, w in st["watch"].items() for s in [k] + w["peers"] if s not in live}
+        more, _ = fetch_many(fetch, need, "1y"); live.update(more)
     except Exception as e:
         log(st, f"{ts} discovery error: {e}")
     climate = A.money_climate(live)
@@ -124,8 +136,9 @@ def step(st, fetch, now, rng, titles_fn=lambda s: [], holdings_fn=lambda e: {}, 
                 notify(f"Sold {sym} ({why}) {'gain' if pnl > 0 else 'loss'} ${pnl:,.2f}")
     manage_shadows(st, live, now)
     if ask_fn:
-        try: LLM.lessons(st, ask_fn, now)
-        except Exception as e: log(st, f"{ts} lessons error: {e}")
+        for job in (LLM.lessons, LLM.ideas, LLM.discover_people):
+            try: job(st, ask_fn, now)
+            except Exception as e: log(st, f"{ts} {job.__name__} error: {e}")
     ai_budget = [C.MAX_VERDICTS_PER_RUN]
     eq = A.equity(st)
     st["peak"] = max(st["peak"], eq)
@@ -134,25 +147,30 @@ def step(st, fetch, now, rng, titles_fn=lambda s: [], holdings_fn=lambda e: {}, 
         notify("Roman has died. Account hit zero. He will not come back.", important=True)
         return st
     # entries: the whole universe plus everything Roman found himself
+    candidates = [s for s in list(UNIVERSE) + [w for w in st["watch"] if w not in UNIVERSE] if s in live]
+    stale = [s for s in candidates if not st["bt"].get(s) or st["bt"][s].get("date") != today or "stats" not in st["bt"][s]]
+    fulls, herrs = fetch_many(fetch, stale, "max")
+    for s, e in list(herrs.items())[:5]: log(st, f"{ts} history error {s}: {e}")
+    for s, full in fulls.items(): st["bt"][s] = make_bt(full, today)
+    heavy = st.get("heavy_at") is None or (now - dt.datetime.fromisoformat(st["heavy_at"])).total_seconds() >= 1800
+    sig, quant = {}, {}
     taken = {s["sym"] for s in st["shadow"]}
-    for sym in list(UNIVERSE) + [w for w in st["watch"] if w not in UNIVERSE]:
-        if sym not in live or sym in taken or not trading_allowed(sym, now): continue
+    for sym in candidates:
         bt = st["bt"].get(sym)
-        if not bt or bt["date"] != now.date().isoformat():
-            try:
-                full = fetch(sym, "max")
-            except Exception as e:
-                log(st, f"{ts} history error {sym}: {e}"); continue
-            c, v = [x[0] for x in full], [x[1] for x in full]
-            bt = {"date": now.date().isoformat(), "rets": [round(r, 5) for r in S.past_trades(c, v)][-500:], "years": round(len(full) / 252, 1)}
-            st["bt"][sym] = bt
+        if not bt: continue
         hist = live[sym]
         price = hist[-1][0]
         r1 = A.researcher_supply_chain(sym, live, st["watch"])
         psig = P.signal(st, sym, now)
         r2 = A.researcher_flow_news(sym, hist, titles_fn(sym), climate, psig)
-        c1 = A.checker_history(bt["rets"], rng)
+        c1 = A.checker_history(bt["rets"], rng, bt["stats"])
+        if heavy:
+            q = S.quant([c for c, _ in hist], [v for _, v in hist])
+            if q: quant[sym] = q
+            sig[sym] = {"r1": r1["ok"], "r2": r2["ok"], "c1": c1["ok"], "whale": r2.get("whale"), "n": (r1["note"] + " | " + r2["note"])[:200]}
         if not (r1["ok"] and r2["ok"] and c1["ok"]): continue
+        add_idea(st, ts, "trade", sym, f"passes all team checks. {r1['note']}")
+        if sym in taken or sym in st["positions"] or not trading_allowed(sym, now): continue
         f = L.feats(r1, r2, st["watch"].get(sym, {}).get("leader", False))
         if not L.allowed(st, f):
             log(st, f"{ts} {sym} vetoed: reasons {f} mostly lost before (score {L.score(st, f):.0%})")
@@ -174,7 +192,6 @@ def step(st, fetch, now, rng, titles_fn=lambda s: [], holdings_fn=lambda e: {}, 
         ins = insider_fn(sym)
         if ai: boss["text"] += f" | AI says {ai['action']} ({ai['confidence']:.0%}): {ai['reason']}"
         boss["text"] += f" | big funds net change {inst:+.1%}, insiders {'buying' if ins > 0 else 'selling' if ins < 0 else 'quiet'}"
-        if sym in st["positions"]: continue
         heads = (rng.random() < 0.5) if C.LIVE_FLIP else True
         if not heads:
             st["shadow"].append({"sym": sym, "entry": price, "opened": ts, "feats": f})
@@ -186,9 +203,15 @@ def step(st, fetch, now, rng, titles_fn=lambda s: [], holdings_fn=lambda e: {}, 
         A.trader_buy(st, sym, price, c2["spend"], ts, f)
         log(st, f"{ts} coin flip HEADS: BUY {sym} @ {price:.2f} ({c2['note']}) :: {boss['text']}")
         notify(f"Bought {sym} at {price:.2f}")
-    st["charts"] = {s: {"close": [round(c, 2) for c, _ in h[-90:]], "vol": [int(v) for _, v in h[-90:]]}
-                    for s, h in live.items() if s in UNIVERSE or s in st["watch"]}
-    st["equity_curve"] = (st["equity_curve"] + [[ts, round(A.equity(st), 2)]])[-2000:]
+    if heavy:   # the bigger tables are refreshed every 30 minutes (live prices come straight to the dashboard)
+        st["signals"], st["quant"], st["heavy_at"] = sig, quant, now.isoformat(timespec="seconds")
+        pick = list(st["positions"]) + sorted(quant, key=lambda k: abs(quant[k]["r60"] or 0), reverse=True)
+        keep = list(dict.fromkeys(pick))[:10]
+        st["charts"] = {s: {"close": [round(c, 2) for c, _ in live[s][-90:]], "vol": [int(v // 1000) for _, v in live[s][-90:]]} for s in keep if s in live}
+    curve = st["equity_curve"]
+    if not curve or (now - dt.datetime.fromisoformat(curve[-1][0])).total_seconds() >= 840:
+        st["equity_curve"] = (curve + [[ts, round(A.equity(st), 2)]])[-800:]
+    st["log"] = [str(x)[:700] for x in st["log"][-40:]]       # also trims logs saved by older versions
     st["updated"] = ts
     return st
 

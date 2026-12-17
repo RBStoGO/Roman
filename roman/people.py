@@ -26,9 +26,12 @@ def classify(title, p):
     b, s = sum(w in t for w in BUY), sum(w in t for w in SELL)
     return 1 if b > s else -1 if s > b else 0
 
-def scan_all(news_fn):
+def all_people(st=None):
+    return {**PEOPLE, **((st or {}).get("people_extra") or {})}
+
+def scan_all(news_fn, people=None):
     out = []
-    for name, p in PEOPLE.items():
+    for name, p in (people or PEOPLE).items():
         for title in news_fn(p["query"]):
             d = classify(title, p)
             if d:
@@ -40,10 +43,10 @@ def update(st, live, now, news_fn):
     """Each heartbeat: log new signals, then score the ones that are 5 days old."""
     P = st["people"]
     seen = set(P["seen"])
-    for e in scan_all(news_fn):
+    for e in scan_all(news_fn, all_people(st)):
         if e["id"] in seen or e["sym"] not in live: continue
         seen.add(e["id"]); P["seen"].append(e["id"])
-        P["pending"].append({**e, "t": now.isoformat(timespec="minutes"), "entry": live[e["sym"]][-1][0], "done": False})
+        P["pending"].append({**e, "title": e["title"][:100], "t": now.isoformat(timespec="minutes"), "entry": live[e["sym"]][-1][0], "done": False})
     P["seen"] = P["seen"][-SEEN_CAP:]
     keep = []
     for e in P["pending"]:
@@ -54,7 +57,7 @@ def update(st, live, now, news_fn):
             k["n"] += 1; k["w"] += int(signed > 0); k["sum"] += signed
         elif age < 30:
             keep.append(e)
-    P["pending"] = keep[-300:]
+    P["pending"] = keep[-150:]
 
 def trusted(st, person, sym):
     k = st["people"]["track"].get(f"{person}|{sym}")
