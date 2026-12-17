@@ -54,27 +54,37 @@ input{background:var(--bg);border:1px solid var(--line);border-radius:10px;color
 #settings .box{background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:20px;width:min(480px,92vw);display:grid;gap:10px}
 #settings label{font-size:12px;color:var(--mut)}
 .foot{color:var(--mut);font-size:12px;text-align:center;margin-top:22px}
+header{transition:padding .3s,gap .3s}.logo i{transition:.3s}
+header .hx{transition:max-width .3s,opacity .25s,padding .3s,margin .3s,border-width .3s;max-width:340px;overflow:hidden}
+header.compact{padding:5px 14px;gap:8px}header.compact .hx{max-width:0;opacity:0;padding-left:0;padding-right:0;margin:0;border-width:0;pointer-events:none}
+header.compact .logo i{width:22px;height:22px;font-size:12px}
+.strip{display:flex;gap:12px;overflow-x:auto;scroll-snap-type:x mandatory;padding:2px 2px 12px;margin-bottom:6px;-webkit-overflow-scrolling:touch;scrollbar-width:thin}
+.strip:empty{display:none}
+.mc{flex:0 0 218px;scroll-snap-align:start;background:linear-gradient(180deg,var(--panel),var(--panel2));border:1px solid var(--line);border-radius:var(--r);padding:10px 12px;cursor:pointer;transition:.2s;opacity:0;animation:in .5s forwards}
+.mc:hover,.mc.sel{border-color:var(--acc);transform:translateY(-2px)}.mc .hd{display:flex;justify-content:space-between;align-items:baseline}.mc .px{font-size:19px;font-weight:650}.mc .cv{height:60px;margin-top:4px}
+.hint{color:var(--mut);font-size:11px;margin:0 2px 4px}
 @media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}.card{opacity:1;transform:none}}
 </style></head><body>
 <header>
   <div class="logo"><i>R</i><span>ROMAN</span></div>
   <span class="chip"><span class="dot" id="hbdot"></span><span id="hb">connecting...</span></span>
   <span class="chip" id="life">...</span>
-  <span class="chip" id="mkt">US stocks</span>
+  <span class="chip hx" id="mkt">US stocks</span>
   <span class="sp"></span>
-  <span class="chip num" title="New York time (where the US market runs)">NY <b id="clockNY">--:--:--</b></span>
-  <span class="chip num" title="Your time">You <b id="clockMe">--:--:--</b></span>
-  <button id="soundBtn" title="Sound alerts">Sound off</button><button id="setBtn">Settings</button>
+  <span class="chip num hx" title="New York time (where the US market runs)">NY <b id="clockNY">--:--:--</b></span>
+  <span class="chip num hx" title="Your time">You <b id="clockMe">--:--:--</b></span>
+  <button class="hx" id="musicBtn" title="Soft background music">Music off</button><button class="hx" id="soundBtn" title="Sound alerts">Sound off</button><button class="hx" id="setBtn">Settings</button>
 </header>
 <div class="tape"><div id="tape"></div></div>
 <main>
   <div class="kpis" id="kpis"></div>
+  <div class="hint">Swipe sideways to see every chart →</div><div class="strip" id="strip"></div>
   <div class="grid">
     <section class="card" style="animation-delay:.05s"><h2>Live chart<span class="tfs" id="tfs"></span></h2>
       <div class="symhead"><b id="selSym" style="font-size:18px">-</b><span class="p num" id="selPx">-</span><span class="num" id="selChg"></span><span class="chip" id="feedChip">static data</span></div>
       <div class="chartbox"><canvas id="cMain"></canvas></div></section>
     <section class="card" style="animation-delay:.1s"><h2>Watchlist <span class="mut" style="text-transform:none;letter-spacing:0">click to chart</span></h2><div class="scroll" style="max-height:420px"><table id="watch"></table></div></section>
-    <section class="card" style="animation-delay:.15s"><h2>Equity curve</h2><div class="chartbox sm"><canvas id="cEq"></canvas></div></section>
+    <section class="card" style="animation-delay:.15s"><h2>Equity curve<span class="tfs" id="eqTfs"></span></h2><div class="chartbox sm"><canvas id="cEq"></canvas></div></section>
     <section class="card" style="animation-delay:.2s"><h2>Open positions</h2><table id="pos"></table><h2 style="margin-top:14px">Recent trades</h2><table id="trades"></table></section>
     <section class="card full" style="animation-delay:.25s"><h2>Quant scanner <input id="qf" placeholder="filter..." style="padding:3px 8px;margin-left:auto;width:140px"></h2>
       <div class="scroll"><table id="quant"></table></div>
@@ -82,6 +92,7 @@ input{background:var(--bg);border:1px solid var(--line);border-radius:10px;color
     <section class="card" style="animation-delay:.3s"><h2>Groups that are working (60 days)</h2><div class="heat" id="heat"></div></section>
     <section class="card" style="animation-delay:.32s"><h2>Roman's own ideas <span class="mut" style="text-transform:none;letter-spacing:0">he acts on these himself, no approval</span></h2><div class="feed scroll" id="ideas" style="max-height:300px"></div></section>
     <section class="card" style="animation-delay:.34s"><h2>Portfolio analytics</h2><div class="metrics" id="metrics"></div></section>
+    <section class="card" style="animation-delay:.35s"><h2>Roman's memory <span class="mut" style="text-transform:none;letter-spacing:0">kept forever</span></h2><div class="metrics" id="memory"></div><div class="mut" style="font-size:11.5px;margin-top:8px" id="memNote"></div></section>
     <section class="card" style="animation-delay:.36s"><h2>What Roman learned (coin flips)</h2><div class="log" id="learn"></div></section>
     <section class="card" style="animation-delay:.38s"><h2>Market money (banks, fear, bonds)</h2><div class="log" id="climate"></div><h2 style="margin-top:12px">People he watches (public news)</h2><div class="log" id="people"></div></section>
     <section class="card" style="animation-delay:.4s"><h2>Chat with Roman</h2><div id="chat"></div>
@@ -116,9 +127,9 @@ class Chart{constructor(cv,o){this.cv=cv;this.o=o||{};this.d=null;this.prog=1;th
   cv.addEventListener("mousemove",e=>this.mv(e));cv.addEventListener("mouseleave",()=>{this.h=null;this.draw()});cv.addEventListener("touchmove",e=>this.mv(e.touches[0]),{passive:true});
   if(typeof ResizeObserver!=="undefined")new ResizeObserver(()=>this.draw()).observe(cv.parentElement)}
  set(d,anim){this.d=d;if(anim&&!REDUCED){const t0=performance.now();const f=t=>{this.prog=Math.min(1,(t-t0)/800);this.draw();if(this.prog<1)requestAnimationFrame(f)};this.prog=0;requestAnimationFrame(f)}else{this.prog=1;this.draw()}}
- mv(e){const r=this.cv.getBoundingClientRect();this.h=(e.clientX-r.left)/r.width;this.draw()}
+ mv(e){if(this.o.noAxis)return;const r=this.cv.getBoundingClientRect();this.h=(e.clientX-r.left)/r.width;this.draw()}
  fmtT(t,i){if(t==null)return"";if(typeof t==="number"){const d=new Date(t*1000);return(this.o.daily?d.toLocaleDateString(undefined,{month:"short",day:"numeric"}):d.toLocaleTimeString("en-US",{timeZone:"America/New_York",hour:"numeric",minute:"2-digit"}))}
-  const d=new Date(t+"Z");return d.toLocaleString(undefined,{month:"short",day:"numeric",hour:"numeric",minute:"2-digit"})}
+  const d=new Date(t.length===10?t+"T00:00:00Z":t+"Z");return d.toLocaleString(undefined,{month:"short",day:"numeric",hour:"numeric",minute:"2-digit"})}
  draw(){const cv=this.cv,d=this.d;if(!d||!d.c||d.c.length<2)return;const dpr=window.devicePixelRatio||1,W=cv.clientWidth,H=cv.clientHeight;if(!W||!H)return;
   cv.width=W*dpr;cv.height=H*dpr;const x=cv.getContext("2d");if(!x)return;x.scale(dpr,dpr);x.clearRect(0,0,W,H);
   const L=6,R=this.o.noAxis?6:58,T=8,B=this.o.noAxis?6:20,pw=W-L-R,ph=H-T-B,n=d.c.length,vh=d.v&&!this.o.noVol?ph*.22:0;
@@ -157,7 +168,7 @@ function priceOf(sym){const l=LIVEQ[sym];if(l&&l.price!=null)return{p:l.price,pr
 async function pollLive(){const u=liveUrl();if(!u||!S)return;const syms=[sel,...watchSyms().slice(0,11)].filter((v,i,a)=>v&&a.indexOf(v)===i).slice(0,12);
   try{const[iv,rg]=TFMAP[tf];const r=await fetch(`${u}/live?symbols=${encodeURIComponent(syms.join(","))}&interval=${iv}&range=${rg}`);if(!r.ok)throw 0;const j=await r.json();
    for(const[s,v]of Object.entries(j)){const old=LIVEQ[s];LIVEQ[s]=v;if(old&&old.price!==v.price)flash(s,v.price>old.price)}
-   if(j[sel]&&j[sel].c.length>1){SER[sel+"|"+tf]=j[sel];drawMain(false)}$("feedChip").innerHTML=`<span class="dot on"></span>live feed`;renderWatch();renderTape()}
+   if(j[sel]&&j[sel].c.length>1){SER[sel+"|"+tf]=j[sel];drawMain(false)}$("feedChip").innerHTML=`<span class="dot on"></span>live feed`;renderWatch();renderTape();renderStrip()}
   catch(e){$("feedChip").innerHTML=`<span class="dot bad"></span>live feed unavailable (showing saved data)`}}
 function flash(sym,up){document.querySelectorAll(`[data-px="${sym}"]`).forEach(el=>{el.classList.remove("flash-up","flash-dn");void el.offsetWidth;el.classList.add(up?"flash-up":"flash-dn")})}
 async function fetchTf(sym,t){const u=liveUrl();if(!u)return;const[iv,rg]=TFMAP[t];try{const r=await fetch(`${u}/live?symbols=${encodeURIComponent(sym)}&interval=${iv}&range=${rg}`);const j=await r.json();if(j[sym]&&j[sym].c.length>1){SER[sym+"|"+t]=j[sym];if(sym===sel&&t===tf)drawMain(true)}}catch(e){}}
@@ -167,8 +178,25 @@ function drawMain(anim){if(!S||!sel)return;const d=seriesNow();$("selSym").textC
   if(pq){countTo($("selPx"),pq.p,v=>v>=100?v.toFixed(2):v.toFixed(3));if(pq.prev){const ch=pq.p/pq.prev-1;$("selChg").textContent=pct(ch);$("selChg").className="num "+cls(ch)}}
   if(d){mainChart.o.daily=(tf==="3M"||tf==="1Y"||d.saved);mainChart.set(d,anim)}else{mainChart.d=null;const cv=$("cMain"),x=cv.getContext("2d");x&&x.clearRect(0,0,cv.width,cv.height)}
   if(!liveUrl())$("feedChip").textContent="saved data (30 min). Add the live helper in Settings for real-time"}
-function pickSym(s){sel=s;document.querySelectorAll("tr.row").forEach(r=>r.classList.toggle("sel",r.dataset.s===s));if(liveUrl()&&!SER[s+"|"+tf]){pollLive();fetchTf(s,tf)}drawMain(true)}
+function pickSym(s){sel=s;document.querySelectorAll(".mc").forEach(e=>e.classList.toggle("sel",e.dataset.s===s));document.querySelectorAll("tr.row").forEach(r=>r.classList.toggle("sel",r.dataset.s===s));if(liveUrl()&&!SER[s+"|"+tf]){pollLive();fetchTf(s,tf)}drawMain(true)}
+const MC={};
+function stripData(sym){const l=LIVEQ[sym];if(l&&l.c&&l.c.length>1)return{c:l.c,t:l.t};const c=S.charts&&S.charts[sym];return c&&c.close.length>1?{c:c.close,t:null}:null}
+function renderStrip(){const syms=watchSyms().filter(s=>stripData(s)).slice(0,12),key=syms.join(",");const box=$("strip");
+  if(key!==box._key){box._key=key;box.innerHTML="";Object.keys(MC).forEach(k=>delete MC[k]);syms.forEach((s,i)=>{const el=document.createElement("div");el.className="mc";el.style.animationDelay=(i*.04)+"s";el.dataset.s=s;
+    el.innerHTML='<div class="hd"><b></b><span class="num ch"></span></div><div class="px num"></div><div class="pl mut num" style="font-size:11.5px">&nbsp;</div><div class="cv"><canvas></canvas></div>';el.querySelector("b").textContent=s;
+    el.onclick=()=>{pickSym(s);scrollTo({top:0,behavior:"smooth"})};box.appendChild(el);MC[s]={el,chart:new Chart(el.querySelector("canvas"),{noAxis:true,noVol:true}),fresh:true}})}
+  syms.forEach(s=>{const m=MC[s],pq=priceOf(s),d=stripData(s),p=S.positions[s];if(!m||!d)return;
+    if(pq){m.el.querySelector(".px").textContent=pq.p>=100?pq.p.toFixed(2):pq.p.toFixed(3);if(pq.prev){const ch=pq.p/pq.prev-1,e=m.el.querySelector(".ch");e.textContent=pct(ch);e.className="num ch "+cls(ch)}}
+    const pl=m.el.querySelector(".pl");if(p){const r=p.last/p.entry-1;pl.innerHTML=`held · P/L <span class="${cls(r)}">${pct(r)} (${money(p.qty*(p.last-p.entry))})</span>`}else pl.innerHTML="&nbsp;";
+    m.el.classList.toggle("sel",s===sel);m.chart.set({c:d.c,t:d.t,v:null},m.fresh);m.fresh=false})}
 function renderTfs(){$("tfs").innerHTML=Object.keys(TFMAP).map(t=>`<button class="${t===tf?"on":""}" data-t="${t}">${t}</button>`).join("");$("tfs").querySelectorAll("button").forEach(b=>b.onclick=()=>{tf=b.dataset.t;renderTfs();if(liveUrl())fetchTf(sel,tf);drawMain(true)})}
+let eqMode="recent";
+function drawEq(anim){const cur=(eqMode==="all"?S.equity_daily:S.equity_curve)||[];$("eqTfs").innerHTML=["recent","all"].map(m=>`<button class="${m===eqMode?"on":""}" data-m="${m}">${m==="all"?"All time":"Recent"}</button>`).join("");
+  $("eqTfs").querySelectorAll("button").forEach(b=>b.onclick=()=>{eqMode=b.dataset.m;drawEq(true)});eqChart.set({c:cur.map(x=>x[1]),t:cur.map(x=>x[0]),v:null},anim)}
+function renderMemory(){const lt=S.lifetime||{},by=Object.entries(lt.by_sym||{}).sort((a,b)=>b[1].pnl-a[1].pnl),days=lt.since?Math.max(0,Math.floor((Date.now()-new Date(lt.since+"Z"))/864e5)):0;
+  const rows=[["Remembering since",lt.since?lt.since.slice(0,10):"-"],["Days of memory",days],["Closed trades (lifetime)",lt.closed||0],["Lifetime win rate",lt.closed?Math.round(100*lt.wins/lt.closed)+"%":"-"],["Lifetime P/L",money(lt.pnl||0)],["Best stock",by.length&&by[0][1].pnl>0?by[0][0]+" "+money(by[0][1].pnl,0):"-"],["Worst stock",by.length&&by[by.length-1][1].pnl<0?by[by.length-1][0]+" "+money(by[by.length-1][1].pnl,0):"-"],["Daily equity saved",(S.equity_daily||[]).length+" days"]];
+  $("memory").innerHTML=rows.map(([a,b])=>`<div><span class="mut">${a}</span><b class="num">${esc(b)}</b></div>`).join("");
+  $("memNote").textContent="Totals, each stock's track record, what he learned, and daily equity are never trimmed. Every saved version is also kept in your GitHub history."}
 function renderKPIs(){const eq=eqOf(),inv=Object.values(S.positions).reduce((a,p)=>a+p.qty*p.last,0),sells=S.trades.filter(t=>t.side==="SELL"),wins=sells.filter(t=>t.pnl>0).length;
   const cur=S.equity_curve||[];let pk=0,dd=0;cur.forEach(([,v])=>{pk=Math.max(pk,v);dd=Math.min(dd,v/pk-1)});
   const k=[["Equity (life)",eq,v=>money(v),""],["Return",eq/S.start-1,v=>pct(v),cls(eq-S.start)],["Cash",S.cash,v=>money(v,0),""],["Invested",eq?inv/eq:0,v=>(v*100).toFixed(0)+"%",""],["Open trades",Object.keys(S.positions).length,v=>Math.round(v),""],["Win rate",sells.length?wins/sells.length:0,v=>sells.length?(v*100).toFixed(0)+"%":"-",""],["Max drawdown",dd,v=>(v*100).toFixed(1)+"%",dd<-0.05?"dn":""],["Lessons learned",S.learn_total||0,v=>Math.round(v),""]];
@@ -194,14 +222,14 @@ function renderMetrics(){const sells=S.trades.filter(t=>t.side==="SELL"),w=sells
   const ex=S.experiment||{},hr=ex.real,sh=ex.shadow,eq=eqOf();const rows=[["Closed trades",n],["Avg win",w.length?money(gp/w.length):"-"],["Avg loss",l.length?money(-gl/l.length):"-"],["Profit factor",gl>0?(gp/gl).toFixed(2):(gp>0?"∞":"-")],["Expectancy / trade",n?money((gp-gl)/n):"-"],["Peak equity",money(S.peak||eq,0)],["Heads (real) win rate",hr?(100*hr.w/hr.n).toFixed(0)+"% of "+hr.n:"-"],["Tails (tracked) win rate",sh?(100*sh.w/sh.n).toFixed(0)+"% of "+sh.n:"-"]];
   $("metrics").innerHTML=rows.map(([a,b])=>`<div><span class="mut">${a}</span><b class="num">${b}</b></div>`).join("")}
 function renderText(){const ex=S.experiment||{},row=(n,e)=>e?`${n}: ${e.n} trades, ${(100*e.w/e.n).toFixed(0)}% won, avg ${(100*e.sum/e.n).toFixed(2)}%`:`${n}: none finished yet`;
-  $("learn").textContent=row("Heads (real)",ex.real)+"\n"+row("Tails (skipped, tracked)",ex.shadow)+"\n\nReason -> win rate\n"+(Object.entries(S.learn||{}).map(([k,d])=>`${k}: ${(100*d.w/d.n).toFixed(0)}% of ${d.n}`).join("\n")||"(collecting examples)");
+  $("learn").textContent="Weighted coin: heads (take the trade) 60-95% of the time, higher when his own record backs the reasons. Tails = tracked control trade.\n\n"+row("Heads (real)",ex.real)+"\n"+row("Tails (skipped, tracked)",ex.shadow)+"\n\nReason -> win rate\n"+(Object.entries(S.learn||{}).map(([k,d])=>`${k}: ${(100*d.w/d.n).toFixed(0)}% of ${d.n}`).join("\n")||"(collecting examples)");
   const c=S.climate||{};$("climate").textContent=c.note?((c.risk_on?"RISK-ON: ":"RISK-OFF (Roman won't buy): ")+c.note):"waiting for first update";
   const pp=S.people||{track:{},pending:[]},ex2=Object.keys(S.people_extra||{});$("people").textContent=(Object.entries(pp.track).map(([k,d])=>`${k}: ${d.n} signals, ${(100*d.w/d.n).toFixed(0)}% right -> ${d.n>=10&&d.w/d.n>=.55&&d.sum>0?"TRUSTED":"still learning"}`).join("\n")||"No scored signals yet. Roman is collecting examples.")+`\nFollowing now: ${pp.pending.length} signals`+(ex2.length?`\nFound himself: ${ex2.join(", ")}`:"");
   $("log").textContent=(S.lessons?"LESSONS ROMAN WROTE FOR HIMSELF:\n"+S.lessons+"\n\n----\n\n":"")+S.log.slice().reverse().slice(0,25).join("\n\n");
   const bs=S.brain_status;$("brain").textContent=bs&&bs.providers.length?"Roman's AI: "+bs.providers.join(", ")+" (calls today: "+Object.entries(bs.used_today).map(([k,v])=>k+" "+v).join(", ")+")":"Roman's AI: not connected yet (he runs on rules)"}
 function render(){if(!S)return;if(!sel){sel=Object.keys(S.positions)[0]||watchSyms()[0]||"AAPL";renderTfs()}
-  renderKPIs();renderWatch();renderTape();renderQuant();renderPos();renderHeat();renderIdeas();renderMetrics();renderText();
-  const cur=S.equity_curve||[];eqChart.set({c:cur.map(x=>x[1]),t:cur.map(x=>x[0]),v:null},eqChart._first===undefined);eqChart._first=1;
+  renderKPIs();renderStrip();renderWatch();renderTape();renderQuant();renderPos();renderHeat();renderIdeas();renderMetrics();renderText();
+  drawEq(eqChart._first===undefined);eqChart._first=1;renderMemory();
   drawMain(mainChart._first===undefined);mainChart._first=1;tick();
   if(lastTrades!==null&&S.trades.length>lastTrades){const t=S.trades[S.trades.length-1];beep(t.side==="BUY"?[[660,.12],[880,.18]]:t.pnl>0?[[880,.12],[1175,.2]]:[[330,.2],[247,.25]])}
   if(S.dead&&lastTrades!==null&&!window._deadBeep){window._deadBeep=1;beep([[200,.5],[150,.7]])}lastTrades=S.trades.length}
@@ -228,6 +256,25 @@ $("send").onclick=()=>{send($("msg").value);$("msg").value=""};$("msg").onkeydow
 function speakIt(t){if(!window.speechSynthesis)return;const u=new SpeechSynthesisUtterance(t);u.lang="en-AU";const v=speechSynthesis.getVoices().find(v=>v.lang==="en-AU");if(v)u.voice=v;speechSynthesis.cancel();speechSynthesis.speak(u)}
 let rec=null;$("call").onclick=()=>{const SR=window.SpeechRecognition||window.webkitSpeechRecognition;if(!SR){say("Roman","Voice needs Chrome or Safari, mate.");return}if(rec){rec.stop();rec=null;$("call").textContent="Voice";return}
   rec=new SR();rec.lang="en-AU";rec.continuous=true;rec.onresult=e=>send(e.results[e.results.length-1][0].transcript,true);rec.onend=()=>{if(rec)rec.start()};rec.start();$("call").textContent="Hang up";speakIt("G'day, Roman here. What do you want to know?")};
+// ---------- header shrinks when you scroll ----------
+const HDR=document.querySelector("header");let compact=false;
+addEventListener("scroll",()=>{const y=window.scrollY||document.documentElement.scrollTop;if(!compact&&y>70){compact=true;HDR.classList.add("compact")}else if(compact&&y<20){compact=false;HDR.classList.remove("compact")}},{passive:true});
+// ---------- soft background music (made live in your browser, no files, no copyright) ----------
+let MU=null,musicOn=localStorage.getItem("mus")==="1";
+function musicStart(){try{AC=AC||new(window.AudioContext||window.webkitAudioContext)();if(AC.state==="suspended")AC.resume();
+  const master=AC.createGain(),lp=AC.createBiquadFilter();lp.type="lowpass";lp.frequency.value=1500;master.gain.setValueAtTime(0,AC.currentTime);master.gain.linearRampToValueAtTime(.06,AC.currentTime+3);master.connect(lp);lp.connect(AC.destination);
+  const chords=[[48,55,59,64],[45,52,57,60],[50,57,60,65],[43,50,55,59]],hz=n=>440*Math.pow(2,(n-69)/12);let beat=0,next=AC.currentTime+.15;
+  const tone=(n,t,dur,type,vol,att)=>{const o=AC.createOscillator(),g=AC.createGain();o.type=type;o.frequency.value=hz(n);g.gain.setValueAtTime(.0001,t);g.gain.exponentialRampToValueAtTime(vol,t+att);g.gain.exponentialRampToValueAtTime(.0001,t+dur);o.connect(g);g.connect(master);o.start(t);o.stop(t+dur+.05)};
+  const sched=()=>{while(next<AC.currentTime+3){const ch=chords[Math.floor(beat/8)%4],b=beat%8;
+    if(b===0){ch.forEach(n=>tone(n+12,next,4.2,"triangle",.09,1.0));tone(ch[0]-12,next,1.6,"sine",.25,.05)}
+    if(b===4)tone(ch[0]-12+7,next,1.4,"sine",.2,.05);
+    if(b%2===0||Math.random()<.35){const n=ch[Math.floor(Math.random()*4)]+12*(1+(Math.random()<.4));tone(n,next,1.3,"sine",.13,.01)}
+    next+=.52;beat++}};
+  sched();MU={master,lp,timer:setInterval(sched,1000)}}catch(e){MU=null}}
+function musicStop(){if(!MU)return;const m=MU;MU=null;clearInterval(m.timer);try{m.master.gain.cancelScheduledValues(AC.currentTime);m.master.gain.setValueAtTime(m.master.gain.value,AC.currentTime);m.master.gain.linearRampToValueAtTime(0,AC.currentTime+1.2);setTimeout(()=>{try{m.master.disconnect()}catch(e){}},1500)}catch(e){}}
+function setMusic(on){musicOn=on;localStorage.setItem("mus",on?"1":"0");$("musicBtn").textContent=on?"Music on":"Music off";$("musicBtn").classList.toggle("on",on);on?musicStart():musicStop()}
+$("musicBtn").onclick=()=>setMusic(!musicOn);
+$("musicBtn").textContent="Music off";
 // ---------- start ----------
 if("serviceWorker" in navigator)navigator.serviceWorker.register("sw.js");
 setSound(soundOn);tick();
