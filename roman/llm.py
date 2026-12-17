@@ -135,7 +135,9 @@ def lessons(st, ask_fn, now):
     st["lessons_date"] = now.date().isoformat()
     data = {"win_rate_by_reason": {k: f"{d['w']}/{d['n']}" for k, d in st["learn"].items()}, "heads_vs_tails": st["experiment"],
             "recent_trades": [{"sym": t["sym"], "pnl": round(t.get("pnl", 0), 2), "why": t.get("why")} for t in st["trades"][-10:] if t["side"] == "SELL"],
-            "old_lessons": st.get("lessons", "")}
+            "old_lessons": st.get("lessons", ""),
+            "lifetime": {k: v for k, v in (st.get("lifetime") or {}).items() if k != "by_sym"},
+            "worst_stocks_for_me": sorted(((k, v["pnl"]) for k, v in (st.get("lifetime", {}).get("by_sym") or {}).items()), key=lambda x: x[1])[:5]}
     text = ask_fn(st, [{"role": "system", "content": "You coach a paper-trading bot. In at most 5 short bullet points say what its own stats suggest it should do more or less of. Be honest if samples are too small. Plain words."},
                        {"role": "user", "content": json.dumps(data)}], now, 350)
     if text: st["lessons"] = text[:1200]

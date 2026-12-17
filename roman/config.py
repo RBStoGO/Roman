@@ -29,3 +29,14 @@ MAX_VERDICTS_PER_RUN = 3
 MAX_VERDICTS_PER_DAY = 40
 AI_VETO_CONFIDENCE = 0.7
 LOW_LIFE = 0.5     # below 50% of starting money, Roman halves his trade size
+
+# --- financial stability rules (the "weighted coin" and risk limits)
+TAKE_PROB_MIN = 0.60      # a trade that passed every check is taken with at least this chance (heads)...
+TAKE_PROB_MAX = 0.95      # ...and up to this chance when Roman's own track record says these reasons win
+MAX_EXPOSURE = 0.60       # never more than 60% of the account invested at once
+DAILY_LOSS_LIMIT = 0.03   # lose 3% in a New York day -> no new buys until tomorrow
+DD_BRAKE = 0.90           # 10% below his peak -> half-size trades
+TARGET_VOL = 0.30         # wild stocks (volatility above 30%/yr) get smaller bets
+EXPLORE_HOUR_ET = 12      # no buy yet today by noon New York time -> take the best safe small trade
+EXPLORE_SIZE = 0.5        # that trade is half size
+TRADES_KEPT = 300         # recent trades kept in full; lifetime totals are kept forever

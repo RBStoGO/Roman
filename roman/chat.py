@@ -16,12 +16,18 @@ def rules_reply(st, q):
     if any(w in q for w in ("lesson", "learn")): return st.get("lessons") or "Still collecting examples. Ask me again in a few days."
     return f"I've got ${eq:,.2f} left, {((eq / st['start'] - 1) * 100):+.1f}% since the start. {len(pos)} open trades."
 
+def lifetime_summary(st):
+    lt = st.get("lifetime") or {}
+    best = sorted((lt.get("by_sym") or {}).items(), key=lambda kv: kv[1]["pnl"], reverse=True)
+    return {"since": lt.get("since"), "closed_trades": lt.get("closed", 0), "wins": lt.get("wins", 0), "total_pnl": lt.get("pnl", 0),
+            "best_stocks": [(k, v["pnl"]) for k, v in best[:3]], "worst_stocks": [(k, v["pnl"]) for k, v in best[-3:]] if len(best) > 3 else []}
+
 def context(st):
     eq = A.equity(st)
     return {"alive": not st["dead"], "equity": round(eq, 2), "start": st["start"], "open_positions": {k: round(p["last"] / p["entry"] - 1, 4) for k, p in st["positions"].items()},
             "last_trades": [{"sym": t["sym"], "side": t["side"], "price": round(t["price"], 2), "pnl": round(t.get("pnl", 0), 2)} for t in st["trades"][-5:]],
             "market": st.get("climate", {}).get("note"), "learned": st.get("lessons", "")[:500], "heads_vs_tails": st.get("experiment", {}),
-            "recent_team_notes": [x[:300] for x in st["log"][-3:]]}
+            "recent_team_notes": [x[:300] for x in st["log"][-3:]], "lifetime_memory": lifetime_summary(st)}
 
 def chat_reply(st, ask_fn, now, q):
     import json

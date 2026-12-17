@@ -63,7 +63,7 @@ def researcher_flow_news(sym, hist, titles, climate=None, people=None):
     ok = liquid and flow > 0 and ns >= 0 and whale != "out" and climate["risk_on"] and not (people["trusted"] and people["dir"] < 0)
     pw = "in" if people["trusted"] and people["dir"] > 0 else "out" if people["trusted"] and people["dir"] < 0 else None
     wtxt = f"whale {whale} (x{z:.1f})" if whale else "no whale"
-    return {"agent": "R2 flow+news", "score": flow, "ok": ok, "whale": whale, "news": ns, "people": pw, "risk_on": climate["risk_on"],
+    return {"agent": "R2 flow+news", "score": flow, "ok": ok, "whale": whale, "news": ns, "people": pw, "liquid": liquid, "risk_on": climate["risk_on"],
             "note": f"money {'in' if flow > 0 else 'out'}, volume x{vol_trend:.2f} vs avg, {wtxt}, news {ns}, liquid={liquid}; market: {climate['note']}; people: {people['note']}"}
 
 # ---- Checker 1: replay on the whole history, then past-trade coin-flip trials
@@ -88,8 +88,12 @@ def checker_risk(state, sym, price, size_mult=1.0):
     if state["dead"]: return {"agent": "C2 risk", "ok": False, "note": "Roman is dead"}
     if sym in state["positions"]: return {"agent": "C2 risk", "ok": False, "note": "already holding"}
     if len(state["positions"]) >= C.MAX_POSITIONS: return {"agent": "C2 risk", "ok": False, "note": "max positions"}
-    if equity(state) < state["start"] * C.LOW_LIFE: size_mult *= 0.5     # running low on life: be careful
-    spend = equity(state) * C.POSITION_PCT * size_mult
+    eq = equity(state)
+    if eq < state["start"] * C.LOW_LIFE: size_mult *= 0.5               # running low on life: be careful
+    if eq < state["peak"] * C.DD_BRAKE: size_mult *= 0.5                # 10% below his best: half-size until he recovers
+    spend = eq * C.POSITION_PCT * size_mult
+    invested = sum(p["qty"] * p["last"] for p in state["positions"].values())
+    if eq > 0 and (invested + spend) / eq > C.MAX_EXPOSURE: return {"agent": "C2 risk", "ok": False, "note": "exposure cap (60% invested)"}
     if state["cash"] < spend: return {"agent": "C2 risk", "ok": False, "note": "not enough cash"}
     return {"agent": "C2 risk", "ok": True, "note": f"size ${spend:,.0f}", "spend": spend}
 

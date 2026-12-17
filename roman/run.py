@@ -14,7 +14,8 @@ def new_state():
             "learn": {}, "learn_total": 0, "experiment": {}, "shadow": [],
             "people": {"pending": [], "track": {}, "seen": []},
             "brain": LLM.new_brain(), "lessons": "", "lessons_date": None, "tg_offset": 0,
-            "signals": {}, "quant": {}, "ideas": [], "ideas_date": None, "heavy_at": None, "people_extra": {}, "people_date": None}
+            "signals": {}, "quant": {}, "ideas": [], "ideas_date": None, "heavy_at": None, "people_extra": {}, "people_date": None,
+            "lifetime": {"since": None, "closed": 0, "wins": 0, "pnl": 0.0, "by_sym": {}}, "equity_daily": [], "day_start": {}}
 
 def load():
     base = new_state()
@@ -95,6 +96,33 @@ def manage_shadows(st, live, now):
             keep.append(s)
     st["shadow"] = keep
 
+NY = ZoneInfo("America/New_York")
+def to_et(ts):
+    """ts: naive-UTC datetime or ISO string -> New York datetime."""
+    d = ts if isinstance(ts, dt.datetime) else dt.datetime.fromisoformat(ts)
+    return d.replace(tzinfo=dt.timezone.utc).astimezone(NY)
+
+def record_close(st, sym, pnl, ts):
+    """Lifetime memory: totals and per-stock track record are kept forever (the trade list itself is trimmed)."""
+    lt = st["lifetime"]
+    lt["closed"] += 1; lt["wins"] += int(pnl > 0); lt["pnl"] = round(lt["pnl"] + pnl, 2)
+    b = lt["by_sym"].setdefault(sym, {"n": 0, "w": 0, "pnl": 0.0})
+    b["n"] += 1; b["w"] += int(pnl > 0); b["pnl"] = round(b["pnl"] + pnl, 2)
+
+def memory_mult(st, sym):
+    """What Roman remembers about this exact stock: a poor record with him means smaller bets."""
+    b = st["lifetime"]["by_sym"].get(sym)
+    return (0.6, f"poor record with {sym} ({b['w']}/{b['n']} won)") if b and b["n"] >= 5 and b["w"] / b["n"] < 0.3 else (1.0, "")
+
+def vol_scale(q):
+    return max(0.3, min(1.0, C.TARGET_VOL / max(q["vol"], 0.05))) if q else 1.0
+
+def explore_ok(c):
+    """Hard safety rules for the one-trade-a-day buy. Roman is allowed to be braver here, never reckless."""
+    r2, q = c["r2"], c["q"] or {}
+    return (c["soft"] >= 3 and r2.get("liquid") and r2.get("risk_on") and r2.get("whale") != "out" and r2.get("people") != "out"
+            and (q.get("d50") is None or q["d50"] > -0.05))      # not far below its own 50-day average
+
 def make_bt(full, today):
     c, v = [x[0] for x in full], [x[1] for x in full]
     rets = S.past_trades(c, v)
@@ -133,6 +161,7 @@ def step(st, fetch, now, rng, titles_fn=lambda s: [], holdings_fn=lambda e: {}, 
                 feats = p.get("feats", [])
                 pnl = A.trader_sell(st, sym, price, ts, why)
                 L.update(st, feats, pnl > 0, "real", pnl / (p["qty"] * p["entry"]))
+                record_close(st, sym, pnl, ts)
                 notify(f"Sold {sym} ({why}) {'gain' if pnl > 0 else 'loss'} ${pnl:,.2f}")
     manage_shadows(st, live, now)
     if ask_fn:
@@ -142,6 +171,11 @@ def step(st, fetch, now, rng, titles_fn=lambda s: [], holdings_fn=lambda e: {}, 
     ai_budget = [C.MAX_VERDICTS_PER_RUN]
     eq = A.equity(st)
     st["peak"] = max(st["peak"], eq)
+    st["lifetime"]["since"] = st["lifetime"]["since"] or ts
+    et = to_et(now); et_day = et.date().isoformat()
+    if st["day_start"].get("date") != et_day: st["day_start"] = {"date": et_day, "eq": eq}
+    loss_hit = eq < st["day_start"]["eq"] * (1 - C.DAILY_LOSS_LIMIT)
+    if loss_hit: log(st, f"{ts} daily loss limit reached: no new buys until tomorrow (New York time)")
     if eq <= 0:
         st["dead"] = True; st["positions"] = {}; st["cash"] = 0
         notify("Roman has died. Account hit zero. He will not come back.", important=True)
@@ -153,7 +187,7 @@ def step(st, fetch, now, rng, titles_fn=lambda s: [], holdings_fn=lambda e: {}, 
     for s, e in list(herrs.items())[:5]: log(st, f"{ts} history error {s}: {e}")
     for s, full in fulls.items(): st["bt"][s] = make_bt(full, today)
     heavy = st.get("heavy_at") is None or (now - dt.datetime.fromisoformat(st["heavy_at"])).total_seconds() >= 1800
-    sig, quant = {}, {}
+    sig, quant, cands = {}, {}, []
     taken = {s["sym"] for s in st["shadow"]}
     for sym in candidates:
         bt = st["bt"].get(sym)
@@ -164,13 +198,17 @@ def step(st, fetch, now, rng, titles_fn=lambda s: [], holdings_fn=lambda e: {}, 
         psig = P.signal(st, sym, now)
         r2 = A.researcher_flow_news(sym, hist, titles_fn(sym), climate, psig)
         c1 = A.checker_history(bt["rets"], rng, bt["stats"])
+        q = S.quant([c for c, _ in hist], [v for _, v in hist])
         if heavy:
-            q = S.quant([c for c, _ in hist], [v for _, v in hist])
             if q: quant[sym] = q
             sig[sym] = {"r1": r1["ok"], "r2": r2["ok"], "c1": c1["ok"], "whale": r2.get("whale"), "n": (r1["note"] + " | " + r2["note"])[:200]}
+        can_trade = sym not in st["positions"] and trading_allowed(sym, now)
+        if can_trade:   # soft score (0-5) used only for the one-trade-a-day rule
+            soft = int(r1["ok"]) + int(r2["score"] > 0) + int(bt["stats"]["n"] >= C.MIN_PAST_TRADES and bt["stats"]["avg"] > 0) + int(r2.get("news", 0) >= 0) + int(bool(r2.get("risk_on")))
+            cands.append({"sym": sym, "soft": soft, "price": price, "r1": r1, "r2": r2, "c1": c1, "q": q})
         if not (r1["ok"] and r2["ok"] and c1["ok"]): continue
         add_idea(st, ts, "trade", sym, f"passes all team checks. {r1['note']}")
-        if sym in taken or sym in st["positions"] or not trading_allowed(sym, now): continue
+        if sym in taken or not can_trade or loss_hit: continue
         f = L.feats(r1, r2, st["watch"].get(sym, {}).get("leader", False))
         if not L.allowed(st, f):
             log(st, f"{ts} {sym} vetoed: reasons {f} mostly lost before (score {L.score(st, f):.0%})")
@@ -192,22 +230,48 @@ def step(st, fetch, now, rng, titles_fn=lambda s: [], holdings_fn=lambda e: {}, 
         ins = insider_fn(sym)
         if ai: boss["text"] += f" | AI says {ai['action']} ({ai['confidence']:.0%}): {ai['reason']}"
         boss["text"] += f" | big funds net change {inst:+.1%}, insiders {'buying' if ins > 0 else 'selling' if ins < 0 else 'quiet'}"
-        heads = (rng.random() < 0.5) if C.LIVE_FLIP else True
+        pt = L.take_prob(learned)
+        heads = (rng.random() < pt) if C.LIVE_FLIP else True
         if not heads:
             st["shadow"].append({"sym": sym, "entry": price, "opened": ts, "feats": f})
-            log(st, f"{ts} coin flip TAILS on {sym}: tracking it without money so Roman can learn. {boss['text']}")
+            log(st, f"{ts} weighted coin ({pt:.0%} heads) came up TAILS on {sym}: tracking it without money as a control trade. {boss['text']}")
             continue
-        c2 = A.checker_risk(st, sym, price, boss["size_mult"])
+        mm, mnote = memory_mult(st, sym)
+        if mnote: boss["text"] += " | " + mnote
+        c2 = A.checker_risk(st, sym, price, boss["size_mult"] * vol_scale(q) * mm)
         if not c2["ok"]:
             log(st, f"{ts} {sym} passed research but blocked: {c2['note']}"); continue
         A.trader_buy(st, sym, price, c2["spend"], ts, f)
-        log(st, f"{ts} coin flip HEADS: BUY {sym} @ {price:.2f} ({c2['note']}) :: {boss['text']}")
+        log(st, f"{ts} weighted coin ({pt:.0%} heads) HEADS: BUY {sym} @ {price:.2f} ({c2['note']}) :: {boss['text']}")
         notify(f"Bought {sym} at {price:.2f}")
+    # one-trade-a-day rule: no buy yet today (New York day) by noon -> take the best SAFE small trade
+    bought_today = any(t["side"] == "BUY" and to_et(t["t"]).date().isoformat() == et_day for t in st["trades"])
+    if not bought_today and et.hour >= C.EXPLORE_HOUR_ET and not loss_hit and not st["dead"]:
+        pool = [c for c in cands if explore_ok(c) and c["sym"] not in st["positions"]]
+        lead = lambda c: st["watch"].get(c["sym"], {}).get("leader", False)
+        pool.sort(key=lambda c: (c["soft"], L.score(st, L.feats(c["r1"], c["r2"], lead(c))), (c["q"] or {}).get("r60") or 0), reverse=True)
+        done = False
+        for c in pool[:3]:
+            mm, mnote = memory_mult(st, c["sym"])
+            c2 = A.checker_risk(st, c["sym"], c["price"], C.EXPLORE_SIZE * vol_scale(c["q"]) * mm)
+            if not c2["ok"]: continue
+            f = L.feats(c["r1"], c["r2"], lead(c)) + ["explore"]
+            A.trader_buy(st, c["sym"], c["price"], c2["spend"], ts, f)
+            log(st, f"{ts} DAILY TRADE: no buy yet today, so BUY {c['sym']} @ {c['price']:.2f} at half size (safety score {c['soft']}/5). {c['r1']['note']} | {c['r2']['note']}")
+            notify(f"Bought {c['sym']} at {c['price']:.2f} (daily trade)")
+            done = True; break
+        if not done and not any("No daily trade" in x and x.startswith(et_day) for x in st["log"][-10:]):
+            log(st, f"{et_day} No daily trade today: nothing passed the safety checks (market closed, risk-off, or nothing liquid and healthy).")
     if heavy:   # the bigger tables are refreshed every 30 minutes (live prices come straight to the dashboard)
         st["signals"], st["quant"], st["heavy_at"] = sig, quant, now.isoformat(timespec="seconds")
         pick = list(st["positions"]) + sorted(quant, key=lambda k: abs(quant[k]["r60"] or 0), reverse=True)
         keep = list(dict.fromkeys(pick))[:10]
         st["charts"] = {s: {"close": [round(c, 2) for c, _ in live[s][-90:]], "vol": [int(v // 1000) for _, v in live[s][-90:]]} for s in keep if s in live}
+    st["trades"] = st["trades"][-C.TRADES_KEPT:]
+    de = st["equity_daily"]; eqn = round(A.equity(st), 2)
+    if de and de[-1][0] == et_day: de[-1][1] = eqn
+    else: de.append([et_day, eqn])
+    st["equity_daily"] = de[-4000:]
     curve = st["equity_curve"]
     if not curve or (now - dt.datetime.fromisoformat(curve[-1][0])).total_seconds() >= 840:
         st["equity_curve"] = (curve + [[ts, round(A.equity(st), 2)]])[-800:]
