@@ -15,7 +15,8 @@ def new_state():
             "people": {"pending": [], "track": {}, "seen": []},
             "brain": LLM.new_brain(), "lessons": "", "lessons_date": None, "tg_offset": 0,
             "signals": {}, "quant": {}, "ideas": [], "ideas_date": None, "heavy_at": None, "people_extra": {}, "people_date": None,
-            "lifetime": {"since": None, "closed": 0, "wins": 0, "pnl": 0.0, "by_sym": {}}, "equity_daily": [], "day_start": {}}
+            "lifetime": {"since": None, "closed": 0, "wins": 0, "pnl": 0.0, "by_sym": {}}, "equity_daily": [], "day_start": {},
+            "topic_watch": {}, "topics": [], "topics_date": None, "proposals": [], "proposals_date": None, "proposal_seq": 0}
 
 def load():
     base = new_state()
@@ -60,6 +61,9 @@ def trading_allowed(sym, now):
 
 def log(st, msg):
     st["log"] = [str(x)[:700] for x in (st["log"] + [msg])[-40:]]
+
+def merge_topic_watch(st):
+    for k, v in st["topic_watch"].items(): st["watch"].setdefault(k, v)
 
 def to_fetch(st):
     s = set(all_symbols()) | set(X.MACRO) | set(X.SECTOR_ETFS)
@@ -134,12 +138,21 @@ def step(st, fetch, now, rng, titles_fn=lambda s: [], holdings_fn=lambda e: {}, 
     if st["dead"]: return st
     ts = now.isoformat(timespec="minutes")
     today = now.date().isoformat()
+    merge_topic_watch(st)
     live, errs = fetch_many(fetch, to_fetch(st), "1y")
     for s, e in list(errs.items())[:5]: log(st, f"{ts} data error {s}: {e}")
     # Researcher 1 hunts for new stocks once a day (no permission needed)
     try:
         new = X.discover(st, live, fetch, holdings_fn, screener_fn, today)
         for k, w in new.items(): add_idea(st, ts, "found", k, w["reason"])
+        merge_topic_watch(st)
+        if ask_fn:    # Roman searches the news for new themes and adds stocks himself, no permission needed
+            def exists(s):
+                try: return len(fetch(s, "1y")) >= 130
+                except Exception: return False
+            try: LLM.research_topics(st, ask_fn, now, person_news_fn, exists)
+            except Exception as e: log(st, f"{ts} topic search error: {e}")
+            merge_topic_watch(st)
         need = {s for k, w in st["watch"].items() for s in [k] + w["peers"] if s not in live}
         more, _ = fetch_many(fetch, need, "1y"); live.update(more)
     except Exception as e:
@@ -165,7 +178,7 @@ def step(st, fetch, now, rng, titles_fn=lambda s: [], holdings_fn=lambda e: {}, 
                 notify(f"Sold {sym} ({why}) {'gain' if pnl > 0 else 'loss'} ${pnl:,.2f}")
     manage_shadows(st, live, now)
     if ask_fn:
-        for job in (LLM.lessons, LLM.ideas, LLM.discover_people):
+        for job in (LLM.lessons, LLM.ideas, LLM.discover_people, LLM.proposals):
             try: job(st, ask_fn, now)
             except Exception as e: log(st, f"{ts} {job.__name__} error: {e}")
     ai_budget = [C.MAX_VERDICTS_PER_RUN]
