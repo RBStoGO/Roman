@@ -6,9 +6,9 @@ def with_latest(rows, price):
     if abs(price / c - 1) > 0.25: return rows
     return rows[:-1] + [(price, v)]
 
-def history(sym, period="max"):
-    """Returns list of (close, volume). Needs internet + yfinance. For recent data, the last price includes
-    pre-market, after-hours and overnight trading when Yahoo has it."""
+STATS = {"yfinance": 0, "yahoo_direct": 0, "stooq": 0, "failed": 0}   # which source answered (shown on the dashboard)
+
+def _yf(sym, period):
     import yfinance as yf
     t = yf.Ticker(sym)
     df = t.history(period=period, auto_adjust=True).dropna(subset=["Close"])
@@ -20,6 +20,52 @@ def history(sym, period="max"):
         except Exception:
             pass
     return rows
+
+def _yahoo_direct(sym, period):
+    """Backup 1: Yahoo's chart web address called directly (does not use the yfinance library)."""
+    import requests
+    from urllib.parse import quote
+    last = None
+    for host in ("query1", "query2"):
+        try:
+            r = requests.get(f"https://{host}.finance.yahoo.com/v8/finance/chart/{quote(sym)}?range={'max' if period == 'max' else '1y'}&interval=1d",
+                             headers={"User-Agent": "Mozilla/5.0"}, timeout=20)
+            r.raise_for_status()
+            res = r.json()["chart"]["result"][0]
+            q = res["indicators"]["quote"][0]
+            return [(float(c), float(v or 0)) for c, v in zip(q["close"], q["volume"]) if c is not None]
+        except Exception as e:
+            last = e
+    raise last
+
+def _stooq(sym, period):
+    """Backup 2: Stooq's free daily price files (US stocks and ETFs only)."""
+    import requests
+    if sym.endswith("=F") or "-USD" in sym or sym.startswith("^"): return []
+    r = requests.get(f"https://stooq.com/q/d/l/?s={sym.lower().replace('-', '.')}.us&i=d", timeout=20)
+    r.raise_for_status()
+    rows = []
+    for line in r.text.splitlines()[1:]:
+        p = line.split(",")
+        if len(p) >= 6:
+            try: rows.append((float(p[4]), float(p[5])))
+            except ValueError: continue
+    return rows if period == "max" else rows[-260:]
+
+def history(sym, period="max"):
+    """Returns list of (close, volume). Tries yfinance, then Yahoo directly, then Stooq, so one source going down doesn't blind Roman."""
+    errs = []
+    for name, fn in (("yfinance", _yf), ("yahoo_direct", _yahoo_direct), ("stooq", _stooq)):
+        try:
+            rows = fn(sym, period)
+            if rows and len(rows) >= 5:
+                STATS[name] += 1
+                return rows
+        except Exception as e:
+            errs.append(f"{name}: {str(e)[:60]}")
+    STATS["failed"] += 1
+    raise RuntimeError("all data sources failed (" + "; ".join(errs) + ")")
+
 def news(sym, limit=10):
     import requests
     url = f"https://feeds.finance.yahoo.com/rss/2.0/headline?s={sym}&region=US&lang=en-US"

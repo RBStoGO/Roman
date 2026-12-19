@@ -16,7 +16,8 @@ def new_state():
             "brain": LLM.new_brain(), "lessons": "", "lessons_date": None, "tg_offset": 0,
             "signals": {}, "quant": {}, "ideas": [], "ideas_date": None, "heavy_at": None, "people_extra": {}, "people_date": None,
             "lifetime": {"since": None, "closed": 0, "wins": 0, "pnl": 0.0, "by_sym": {}}, "equity_daily": [], "day_start": {},
-            "topic_watch": {}, "topics": [], "topics_date": None, "proposals": [], "proposals_date": None, "proposal_seq": 0}
+            "topic_watch": {}, "topics": [], "topics_date": None, "proposals": [], "proposals_date": None, "proposal_seq": 0,
+            "errors": [], "data_health": {}, "seen_release": None}
 
 def load():
     base = new_state()
@@ -61,6 +62,16 @@ def trading_allowed(sym, now):
 
 def log(st, msg):
     st["log"] = [str(x)[:700] for x in (st["log"] + [msg])[-40:]]
+
+def err(st, ts, where, msg):
+    """Error log shown on the dashboard. The same problem repeating is counted instead of filling the list."""
+    msg = str(msg)[:200]
+    e = st["errors"]
+    if e and e[-1]["w"] == where and e[-1]["m"] == msg:
+        e[-1]["n"] += 1; e[-1]["t"] = ts
+    else:
+        e.append({"t": ts, "w": where, "m": msg, "n": 1})
+    st["errors"] = e[-60:]
 
 def merge_topic_watch(st):
     for k, v in st["topic_watch"].items(): st["watch"].setdefault(k, v)
@@ -140,7 +151,7 @@ def step(st, fetch, now, rng, titles_fn=lambda s: [], holdings_fn=lambda e: {}, 
     today = now.date().isoformat()
     merge_topic_watch(st)
     live, errs = fetch_many(fetch, to_fetch(st), "1y")
-    for s, e in list(errs.items())[:5]: log(st, f"{ts} data error {s}: {e}")
+    for s, e in list(errs.items())[:5]: err(st, ts, "price data", f"{s}: {e}")
     # Researcher 1 hunts for new stocks once a day (no permission needed)
     try:
         new = X.discover(st, live, fetch, holdings_fn, screener_fn, today)
@@ -151,18 +162,18 @@ def step(st, fetch, now, rng, titles_fn=lambda s: [], holdings_fn=lambda e: {}, 
                 try: return len(fetch(s, "1y")) >= 130
                 except Exception: return False
             try: LLM.research_topics(st, ask_fn, now, person_news_fn, exists)
-            except Exception as e: log(st, f"{ts} topic search error: {e}")
+            except Exception as e: err(st, ts, "news search", e)
             merge_topic_watch(st)
         need = {s for k, w in st["watch"].items() for s in [k] + w["peers"] if s not in live}
         more, _ = fetch_many(fetch, need, "1y"); live.update(more)
     except Exception as e:
-        log(st, f"{ts} discovery error: {e}")
+        err(st, ts, "stock discovery", e)
     climate = A.money_climate(live)
     st["climate"] = climate
     try:
         P.update(st, live, now, person_news_fn)
     except Exception as e:
-        log(st, f"{ts} people-watch error: {e}")
+        err(st, ts, "people watch", e)
     # trader: manage exits
     for sym, p in list(st["positions"].items()):
         if sym in live:
@@ -180,7 +191,7 @@ def step(st, fetch, now, rng, titles_fn=lambda s: [], holdings_fn=lambda e: {}, 
     if ask_fn:
         for job in (LLM.lessons, LLM.ideas, LLM.discover_people, LLM.proposals):
             try: job(st, ask_fn, now)
-            except Exception as e: log(st, f"{ts} {job.__name__} error: {e}")
+            except Exception as e: err(st, ts, "AI " + job.__name__, e)
     ai_budget = [C.MAX_VERDICTS_PER_RUN]
     eq = A.equity(st)
     st["peak"] = max(st["peak"], eq)
@@ -197,7 +208,7 @@ def step(st, fetch, now, rng, titles_fn=lambda s: [], holdings_fn=lambda e: {}, 
     candidates = [s for s in list(UNIVERSE) + [w for w in st["watch"] if w not in UNIVERSE] if s in live]
     stale = [s for s in candidates if not st["bt"].get(s) or st["bt"][s].get("date") != today or "stats" not in st["bt"][s]]
     fulls, herrs = fetch_many(fetch, stale, "max")
-    for s, e in list(herrs.items())[:5]: log(st, f"{ts} history error {s}: {e}")
+    for s, e in list(herrs.items())[:5]: err(st, ts, "history", f"{s}: {e}")
     for s, full in fulls.items(): st["bt"][s] = make_bt(full, today)
     heavy = st.get("heavy_at") is None or (now - dt.datetime.fromisoformat(st["heavy_at"])).total_seconds() >= 1800
     sig, quant, cands = {}, {}, []
@@ -232,7 +243,7 @@ def step(st, fetch, now, rng, titles_fn=lambda s: [], holdings_fn=lambda e: {}, 
                 packet = {"symbol": sym, "price": round(price, 2), "team_notes": [r1["note"], r2["note"], c1["note"]], "headlines": titles_fn(sym)[:6], "roman_lessons": st.get("lessons", "")[:400]}
                 ai = LLM.verdict(st, ask_fn, now, sym, packet, ai_budget)
             except Exception as e:
-                log(st, f"{ts} AI error (carrying on without it): {e}")
+                err(st, ts, "AI opinion (carried on without it)", e)
         if ai and ai["action"] == "skip" and ai["confidence"] >= C.AI_VETO_CONFIDENCE:
             log(st, f"{ts} {sym} AI veto ({ai['confidence']:.0%}): {ai['reason']}")
             continue
@@ -292,6 +303,21 @@ def step(st, fetch, now, rng, titles_fn=lambda s: [], holdings_fn=lambda e: {}, 
     st["updated"] = ts
     return st
 
+def check_release(st, path=None):
+    """docs/releases.json is written by Claude with every update. A new entry = an update was installed: tell Rohan."""
+    path = path or os.path.join(os.path.dirname(STATE), "releases.json")
+    try:
+        with open(path) as f: rel = json.load(f).get("releases", [])
+    except Exception:
+        return
+    if not rel: return
+    newest = rel[-1]
+    if st.get("seen_release") is None:      # first run on this state: remember, don't announce
+        st["seen_release"] = newest["version"]; return
+    if newest["version"] != st["seen_release"]:
+        st["seen_release"] = newest["version"]
+        notify(f"Update installed ({newest['version']}): {newest.get('notes', '')}", important=True)
+
 def main():
     now = dt.datetime.now(dt.timezone.utc).replace(tzinfo=None)
     st = load()
@@ -301,6 +327,8 @@ def main():
     if tok:
         TG.poll(st, tok, os.environ.get("TELEGRAM_CHAT_ID", ""), lambda q: CH.chat_reply(st, LLM.ask, now, q))
     st["brain_status"] = LLM.status(st)
+    st["data_health"] = dict(D.STATS)
+    check_release(st)
     save(st)
 
 if __name__ == "__main__":
