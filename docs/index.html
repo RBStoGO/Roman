@@ -69,6 +69,39 @@ canvas{-webkit-touch-callout:none;-webkit-user-select:none;user-select:none}
 #toast.show{opacity:1;transform:translate(-50%,0)}
 .props div{padding:8px 0;border-bottom:1px solid #172233}.props small{color:var(--mut)}.b-major{background:#7a3b14}.b-minor{background:#2a3a55}
 @media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}.card,.mc{opacity:1;transform:none}}
+
+/* ===== sleek refresh ===== */
+:root{--bg:#07090f;--panel:#10151f;--panel2:#0b0f17;--line:#1b2433;--text:#eaf0f7;--mut:#8593a8;--up:#2fe08a;--dn:#ff5d7a;--acc:#6ea8ff;--r:18px}
+body{background:radial-gradient(1100px 600px at 12% -12%,#17305a 0%,transparent 60%),radial-gradient(900px 520px at 105% 0,#2a1a55 0%,transparent 55%),var(--bg);background-attachment:fixed;letter-spacing:-.005em}
+.card,.kpi,.mc{background:linear-gradient(180deg,rgba(24,32,46,.78),rgba(13,18,28,.78));-webkit-backdrop-filter:blur(14px);backdrop-filter:blur(14px);border:1px solid rgba(255,255,255,.07);box-shadow:0 10px 30px rgba(0,0,0,.35),inset 0 1px 0 rgba(255,255,255,.04)}
+header{background:rgba(7,9,15,.72);padding-top:max(10px,env(safe-area-inset-top))}
+.logo span{background:linear-gradient(90deg,#fff,#9bb8ff);-webkit-background-clip:text;background-clip:text;color:transparent}
+.logo i{background:linear-gradient(135deg,#6ea8ff,#9b7bff)}
+button,.btn{border-radius:999px;background:rgba(255,255,255,.04);border:1px solid rgba(255,255,255,.1)}
+button.on{background:linear-gradient(135deg,#3a6ff0,#7a5af0);border-color:transparent;box-shadow:0 6px 18px #4c6ff055}
+.kpi .v{font-size:24px;letter-spacing:-.02em}.card h2{letter-spacing:.12em}
+input{border-radius:12px}input[type=range]{padding:0;accent-color:#7a5af0}
+tr.row:hover,tr.row.sel{background:rgba(110,168,255,.1)}
+[data-tab]:not(.on){display:none!important}
+#nav{display:flex;gap:6px;justify-content:center;padding:12px 18px 0;max-width:1500px;margin:0 auto}
+#nav button{display:flex;align-items:center;gap:8px;padding:8px 18px;color:var(--mut)}
+#nav button.on{color:#fff}#nav svg{width:18px;height:18px;flex:none}
+@media(max-width:760px){
+ #nav{position:fixed;left:0;right:0;bottom:0;z-index:40;max-width:none;justify-content:space-around;gap:0;padding:8px 8px calc(8px + env(safe-area-inset-bottom));background:rgba(8,11,18,.88);-webkit-backdrop-filter:blur(18px);backdrop-filter:blur(18px);border-top:1px solid var(--line)}
+ #nav button{flex:1;flex-direction:column;gap:3px;padding:6px 4px;font-size:10.5px;border:0;border-radius:14px;background:transparent;box-shadow:none}
+ #nav button.on{background:linear-gradient(135deg,rgba(58,111,240,.35),rgba(122,90,240,.35));box-shadow:none}
+ main{padding-bottom:104px}#toast{bottom:96px}}
+/* music */
+.np{padding:14px;border-radius:16px;background:linear-gradient(135deg,rgba(58,111,240,.18),rgba(122,90,240,.14));border:1px solid rgba(255,255,255,.08);margin-bottom:12px}
+.npt{font-size:19px;font-weight:650;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.npt2{display:flex;justify-content:space-between;font-size:12px}
+#npSeek{width:100%;margin:10px 0 2px}.ctl{display:flex;gap:8px;align-items:center;justify-content:center;flex-wrap:wrap;margin:8px 0}.ctl .big{width:54px;height:54px;font-size:20px;padding:0}
+.tracks{max-height:340px;overflow:auto;margin-top:10px}.tr{display:flex;align-items:center;gap:10px;padding:9px 8px;border-bottom:1px solid #172233;cursor:pointer;border-radius:10px;transition:background .15s}
+.tr:hover{background:rgba(110,168,255,.08)}.tr.cur{background:rgba(122,90,240,.18)}.tr .n{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.tr small{color:var(--mut)}.tr button{padding:2px 9px;font-size:12px}
+#spList iframe{width:100%;border:0;border-radius:14px;margin-top:10px}#spList .sp{position:relative}#spList .sp button{position:absolute;right:8px;top:18px;z-index:2;padding:2px 9px;font-size:12px}
+/* requests */
+.req{padding:10px 0;border-bottom:1px solid #172233}.req .st{display:inline-block;margin:4px 0;font-size:12px;padding:2px 9px;border-radius:999px;background:#1a2538}
+.req .st.done{background:#12503a}.req .st.approved{background:#1f3f80}.req .st.denied,.req .st.declined{background:#5b2a36}
+.req .acts{display:flex;gap:8px;margin-top:6px}.req .acts button{padding:7px 16px;font-weight:600}.req .ok{background:linear-gradient(135deg,#17a56a,#2fe08a);color:#04140c;border:0}.req .no{background:linear-gradient(135deg,#d6405e,#ff5d7a);color:#1a0509;border:0}
 </style></head><body>
 <header>
   <div class="logo"><i>R</i><span>ROMAN</span></div>
@@ -78,38 +111,54 @@ canvas{-webkit-touch-callout:none;-webkit-user-select:none;user-select:none}
   <span class="sp"></span>
   <span class="chip num hx" title="New York time (where the US market runs)">NY <b id="clockNY">--:--:--</b></span>
   <span class="chip num hx" title="Your time">You <b id="clockMe">--:--:--</b></span>
-  <button class="hx" id="musicBtn" title="Soft background music">Music off</button><button class="hx" id="soundBtn" title="Sound alerts">Sound off</button><button class="hx" id="setBtn">Settings</button>
+  <button class="hx" id="musicBtn" title="Soft background music">Ambient off</button><button class="hx" id="soundBtn" title="Sound alerts">Sound off</button><button class="hx" id="setBtn">Settings</button>
 </header>
 <div class="tape" id="tapeBox"><div id="tape"></div></div>
+<nav id="nav"><button data-t="home" class="on"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 11l9-8 9 8M5 10v10h14V10"/></svg><span>Home</span></button>
+<button data-t="market"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg><span>Market</span></button>
+<button data-t="roman"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l2.2 5.6L20 10l-4.4 3.8L17 20l-5-3.1L7 20l1.4-6.2L4 10l5.8-1.4z"/></svg><span>Roman</span></button>
+<button data-t="music"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18V5l11-2v13M9 18a3 3 0 11-6 0 3 3 0 016 0zm11-2a3 3 0 11-6 0 3 3 0 016 0z"/></svg><span>Music</span></button>
+<button data-t="chat"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a8 8 0 01-11.6 7.1L4 20l1-4.6A8 8 0 1121 12z"/></svg><span>Chat</span></button></nav>
 <main>
-  <div class="kpis" id="kpis"></div>
-  <div class="hint">Swipe sideways to see every chart →</div><div class="strip" id="strip"></div>
+  <div class="kpis" data-tab="home" id="kpis"></div>
+  <div class="hint" data-tab="home">Swipe sideways to see every chart →</div><div data-tab="home" class="strip" id="strip"></div>
   <div class="grid">
-    <section class="card" style="animation-delay:.05s"><h2>Live chart<span class="tfs" id="tfs"></span></h2>
+    <section data-tab="home" class="card" style="animation-delay:.05s"><h2>Live chart<span class="tfs" id="tfs"></span></h2>
       <div class="symhead"><b id="selSym" style="font-size:18px">-</b><span class="p num" id="selPx">-</span><span class="num" id="selChg"></span><span class="chip" id="feedChip">static data</span></div>
       <div class="chartbox"><canvas id="cMain"></canvas></div></section>
-    <section class="card" style="animation-delay:.1s"><h2>Watchlist <span class="mut" style="text-transform:none;letter-spacing:0">click to chart</span></h2><div class="scroll" style="max-height:420px"><table id="watch"></table></div></section>
-    <section class="card" style="animation-delay:.15s"><h2>Equity curve<span class="tfs" id="eqTfs"></span></h2><div class="chartbox sm"><canvas id="cEq"></canvas></div></section>
-    <section class="card" style="animation-delay:.2s"><h2>Open positions</h2><div class="tw"><table id="pos"></table></div><h2 style="margin-top:14px">Recent trades</h2><div class="tw"><table id="trades"></table></div></section>
-    <section class="card full" style="animation-delay:.25s"><h2>Quant scanner <input id="qf" placeholder="filter..." style="padding:3px 8px;margin-left:auto;width:140px"></h2>
+    <section data-tab="home" class="card" style="animation-delay:.1s"><h2>Watchlist <span class="mut" style="text-transform:none;letter-spacing:0">click to chart</span></h2><div class="scroll" style="max-height:420px"><table id="watch"></table></div></section>
+    <section data-tab="home" class="card" style="animation-delay:.15s"><h2>Equity curve<span class="tfs" id="eqTfs"></span></h2><div class="chartbox sm"><canvas id="cEq"></canvas></div></section>
+    <section data-tab="home" class="card" style="animation-delay:.2s"><h2>Open positions</h2><div class="tw"><table id="pos"></table></div><h2 style="margin-top:14px">Recent trades</h2><div class="tw"><table id="trades"></table></div></section>
+    <section data-tab="market" class="card full" style="animation-delay:.25s"><h2>Quant scanner <input id="qf" placeholder="filter..." style="padding:3px 8px;margin-left:auto;width:140px"></h2>
       <div class="scroll"><table id="quant"></table></div>
       <div class="mut" style="font-size:11px;margin-top:6px">Gates: <span class="gate ok"></span>supply chain &nbsp;<span class="gate ok"></span>money flow + news + whales &nbsp;<span class="gate ok"></span>history check. Green = passed. RSI &gt;70 stretched, &lt;30 beaten down. Vol = yearly volatility.</div></section>
-    <section class="card" style="animation-delay:.3s"><h2>Groups that are working (60 days)</h2><div class="heat" id="heat"></div></section>
-    <section class="card" style="animation-delay:.32s"><h2>Roman's own ideas <span class="mut" style="text-transform:none;letter-spacing:0">he acts on these himself, no approval</span></h2><div class="feed scroll" id="ideas" style="max-height:300px"></div></section>
-    <section class="card" style="animation-delay:.33s"><h2>Roman's requests <span class="mut" style="text-transform:none;letter-spacing:0">he asks first before big changes</span></h2><div class="props scroll" id="props" style="max-height:300px"></div></section>
-    <section class="card" style="animation-delay:.34s"><h2>Portfolio analytics</h2><div class="metrics" id="metrics"></div></section>
-    <section class="card" style="animation-delay:.35s"><h2>Roman's memory <span class="mut" style="text-transform:none;letter-spacing:0">kept forever</span></h2><div class="metrics" id="memory"></div><div class="mut" style="font-size:11.5px;margin-top:8px" id="memNote"></div></section>
-    <section class="card" style="animation-delay:.36s"><h2>What Roman learned (coin flips)</h2><div class="log" id="learn"></div></section>
-    <section class="card" style="animation-delay:.38s"><h2>Market money (banks, fear, bonds)</h2><div class="log" id="climate"></div><h2 style="margin-top:12px">People he watches (public news)</h2><div class="log" id="people"></div></section>
-    <section class="card" style="animation-delay:.4s"><h2>Chat with Roman</h2><div id="chat"></div>
+    <section data-tab="market" class="card" style="animation-delay:.3s"><h2>Groups that are working (60 days)</h2><div class="heat" id="heat"></div></section>
+    <section data-tab="roman" class="card" style="animation-delay:.32s"><h2>Roman's own ideas <span class="mut" style="text-transform:none;letter-spacing:0">he acts on these himself, no approval</span></h2><div class="feed scroll" id="ideas" style="max-height:300px"></div></section>
+    <section data-tab="roman" class="card" style="animation-delay:.33s"><h2>Roman's requests <span class="mut" style="text-transform:none;letter-spacing:0">he asks first before big changes</span></h2><div class="props scroll" id="props" style="max-height:300px"></div></section>
+    <section data-tab="roman" class="card" style="animation-delay:.34s"><h2>Portfolio analytics</h2><div class="metrics" id="metrics"></div></section>
+    <section data-tab="roman" class="card" style="animation-delay:.35s"><h2>Roman's memory <span class="mut" style="text-transform:none;letter-spacing:0">kept forever</span></h2><div class="metrics" id="memory"></div><div class="mut" style="font-size:11.5px;margin-top:8px" id="memNote"></div></section>
+    <section data-tab="roman" class="card" style="animation-delay:.36s"><h2>What Roman learned (coin flips)</h2><div class="log" id="learn"></div></section>
+    <section data-tab="market" class="card" style="animation-delay:.38s"><h2>Market money (banks, fear, bonds)</h2><div class="log" id="climate"></div><h2 style="margin-top:12px">People he watches (public news)</h2><div class="log" id="people"></div></section>
+    <section data-tab="chat" class="card" style="animation-delay:.4s"><h2>Chat with Roman</h2><div id="chat"></div>
       <div class="row2"><input id="msg" placeholder="Ask Roman anything..."><button id="send">Send</button><button id="call">Voice</button></div><div class="mut" style="font-size:11px;margin-top:6px" id="brain"></div></section>
-    <section class="card full" style="animation-delay:.42s"><h2>Team notes and lessons</h2><div class="log" id="log"></div></section>
+    <section data-tab="roman" class="card full" style="animation-delay:.42s"><h2>Team notes and lessons</h2><div class="log" id="log"></div></section>
+    <section data-tab="roman" class="card full" style="animation-delay:.44s"><h2>Error log <span class="mut" style="text-transform:none;letter-spacing:0">what went wrong and how Roman handled it</span></h2><div class="log" id="errs"></div><div class="mut" id="dh" style="font-size:11.5px;margin-top:8px"></div></section>
+    <section data-tab="music" class="card full" style="animation-delay:.05s"><h2>Your music <span class="mut" style="text-transform:none;letter-spacing:0">stays on this device, nothing is uploaded</span></h2>
+      <div class="np"><div id="npTitle" class="npt">Nothing playing</div><div class="mut" id="npSub">Add songs to start</div>
+        <input type="range" id="npSeek" min="0" max="1000" value="0"><div class="npt2 mut num"><span id="npCur">0:00</span><span id="npDur">0:00</span></div>
+        <div class="ctl"><button id="mShuf" title="Shuffle">Shuffle</button><button id="mPrev" aria-label="Previous">&#9198;</button><button id="mPlay" class="on big" aria-label="Play">&#9654;</button><button id="mNext" aria-label="Next">&#9197;</button><button id="mRep" title="Repeat">Repeat off</button></div>
+        <label class="mut" style="font-size:12px">Volume <input type="range" id="mVol" min="0" max="100" value="80" style="width:140px"></label></div>
+      <div class="row2" style="flex-wrap:wrap"><button id="mAdd" class="on">Add songs</button><button id="mFolder">Connect a folder (desktop Chrome or Edge)</button><button id="mClear">Remove all</button><input id="mFile" type="file" accept="audio/*,.mp3,.m4a,.aac,.wav,.flac,.ogg,.opus" multiple hidden></div>
+      <div class="tracks" id="tracks"></div>
+      <h2 style="margin-top:18px">Spotify <span class="mut" style="text-transform:none;letter-spacing:0">paste a playlist, album or song link. It plays right here. Log in to Spotify in this browser for full songs.</span></h2>
+      <div class="row2"><input id="spUrl" placeholder="https://open.spotify.com/playlist/..."><button id="spAdd">Add</button></div><div id="spList"></div></section>
   </div>
   <div class="foot">Roman trades pretend money only. Nothing here is financial advice. Free data can be delayed or wrong.</div>
 </main>
 <label id="hlbl" class="hz" aria-hidden="true"><input type="checkbox" switch tabindex="-1"></label><div id="toast"></div>
 <div id="settings"><div class="box"><b>Settings (saved on this device only)</b>
  <label>Live price helper address (from Cloudflare, ends in workers.dev)</label><input id="liveUrl" placeholder="https://roman-helper.xxx.workers.dev">
+ <label>Approval password (the OWNER_KEY you set in the helper; lets the Approve and Deny buttons work)</label><input id="okey" type="password">
  <label>Gemini key (optional, for smarter chat)</label><input id="gk" type="password">
  <label>Groq key (optional backup)</label><input id="qk" type="password">
  <label style="display:flex;gap:8px;align-items:center;font-size:13px;color:var(--text)"><input type="checkbox" id="hapChk" style="width:auto"> Vibration feedback (iPhone iOS 17.4+ and Android)</label>
@@ -255,7 +304,6 @@ function renderPos(){const ps=Object.entries(S.positions);$("pos").innerHTML=ps.
   $("trades").innerHTML=S.trades.length?S.trades.slice(-8).reverse().map(t=>`<tr><td class="mut">${esc(t.t.slice(5,16).replace("T"," "))}</td><td><span class="badge ${t.side==="BUY"?"b-trade":""}" style="${t.side==="SELL"?"background:#3a2a1d":""}">${t.side}</span></td><td><b>${esc(t.sym)}</b></td><td class="num">${t.price.toFixed(2)}</td><td class="num ${cls(t.pnl)}">${t.pnl!==undefined?money(t.pnl):""}</td></tr>`).join(""):`<tr><td colspan="5" class="empty">No trades yet.</td></tr>`}
 function renderHeat(){const gs=S.groups||[];$("heat").innerHTML=gs.length?gs.map(g=>{const k=Math.max(-1,Math.min(1,g.ret60/.15)),c=k>=0?`rgba(38,208,124,${.15+k*.55})`:`rgba(255,84,112,${.15-k*.55})`;return`<div class="tile" style="background:${c}">${esc(g.etf)}<small>${pct(g.ret60,1)} · vol ${g.vol_trend.toFixed(2)}x</small></div>`}).join(""):`<span class="mut">Roman ranks the market's groups once a day. Waiting for the first scan.</span>`}
 function renderIdeas(){const it=(S.ideas||[]).slice().reverse();$("ideas").innerHTML=it.length?it.map(i=>`<div><span class="badge b-${i.k}">${i.k==="found"?"FOUND":i.k==="trade"?"TRADE IDEA":"AI IDEA"}</span> <b>${esc(i.s)}</b> <small>${esc(i.t.slice(5,16).replace("T"," "))}</small><br>${esc(i.x)}</div>`).join(""):`<span class="mut">Roman posts what he finds here, without asking you.</span>`}
-function renderProps(){const p=(S.proposals||[]).slice().reverse();$("props").innerHTML=p.length?p.map(x=>`<div><span class="badge b-${x.severity==="major"?"major":"minor"}">${x.severity==="major"?"BIG CHANGE":"SMALL CHANGE"}</span> <b>${esc(x.title)}</b> <small>${esc(x.t)}</small><br>${esc(x.why)}<br><small>${esc(x.status)}. To approve, tell Claude: "Roman asks: ${esc(x.title)}"</small></div>`).join(""):`<span class="mut">Once a week Roman writes down changes he would like to make to himself. He can't change his own code or this screen. He waits for your OK.</span>`}
 function renderMetrics(){const sells=S.trades.filter(t=>t.side==="SELL"),w=sells.filter(t=>t.pnl>0),l=sells.filter(t=>t.pnl<=0),gp=w.reduce((a,t)=>a+t.pnl,0),gl=-l.reduce((a,t)=>a+t.pnl,0),n=sells.length;
   const ex=S.experiment||{},hr=ex.real,sh=ex.shadow,eq=eqOf();const rows=[["Closed trades",n],["Avg win",w.length?money(gp/w.length):"-"],["Avg loss",l.length?money(-gl/l.length):"-"],["Profit factor",gl>0?(gp/gl).toFixed(2):(gp>0?"∞":"-")],["Expectancy / trade",n?money((gp-gl)/n):"-"],["Peak equity",money(S.peak||eq,0)],["Heads (real) win rate",hr?(100*hr.w/hr.n).toFixed(0)+"% of "+hr.n:"-"],["Tails (tracked) win rate",sh?(100*sh.w/sh.n).toFixed(0)+"% of "+sh.n:"-"]];
   $("metrics").innerHTML=rows.map(([a,b])=>`<div><span class="mut">${a}</span><b class="num">${b}</b></div>`).join("")}
@@ -266,15 +314,15 @@ function renderText(){const ex=S.experiment||{},row=(n,e)=>e?`${n}: ${e.n} trade
   $("log").textContent=(S.lessons?"LESSONS ROMAN WROTE FOR HIMSELF:\n"+S.lessons+"\n\n----\n\n":"")+S.log.slice().reverse().slice(0,25).join("\n\n");
   const bs=S.brain_status;$("brain").textContent=bs&&bs.providers.length?"Roman's AI: "+bs.providers.join(", ")+" (calls today: "+Object.entries(bs.used_today).map(([k,v])=>k+" "+v).join(", ")+")":"Roman's AI: not connected yet (he runs on rules)"}
 function render(){if(!S)return;if(!sel){sel=Object.keys(S.positions)[0]||watchSyms()[0]||"AAPL";renderTfs()}
-  renderKPIs();renderStrip();renderWatch();renderTape();renderQuant();renderPos();renderHeat();renderIdeas();renderProps();renderMetrics();renderText();
+  renderKPIs();renderStrip();renderWatch();renderTape();renderQuant();renderPos();renderHeat();renderIdeas();renderProps();renderErrors();renderMetrics();renderText();
   drawEq(eqChart._first===undefined);eqChart._first=1;renderMemory();
   drawMain(mainChart._first===undefined);mainChart._first=1;tick();
   if(lastTrades!==null&&S.trades.length>lastTrades){const t=S.trades[S.trades.length-1];hapticBurst(t.side==="BUY"?2:3);beep(t.side==="BUY"?[[660,.12],[880,.18]]:t.pnl>0?[[880,.12],[1175,.2]]:[[330,.2],[247,.25]])}
   if(S.dead&&lastTrades!==null&&!window._deadBeep){window._deadBeep=1;beep([[200,.5],[150,.7]])}lastTrades=S.trades.length}
 // ---------- settings ----------
-$("setBtn").onclick=()=>{$("hapChk").checked=localStorage.getItem("hap")!=="0";$("liveUrl").value=localStorage.getItem("live_url")||CFG.live_url||"";$("gk").value=localStorage.getItem("gk")||"";$("qk").value=localStorage.getItem("qk")||"";$("settings").classList.add("show")};
+$("setBtn").onclick=()=>{$("okey").value=localStorage.getItem("okey")||"";$("hapChk").checked=localStorage.getItem("hap")!=="0";$("liveUrl").value=localStorage.getItem("live_url")||CFG.live_url||"";$("gk").value=localStorage.getItem("gk")||"";$("qk").value=localStorage.getItem("qk")||"";$("settings").classList.add("show")};
 $("setClose").onclick=()=>$("settings").classList.remove("show");
-$("setSave").onclick=()=>{localStorage.setItem("hap",$("hapChk").checked?"1":"0");localStorage.setItem("live_url",$("liveUrl").value.trim());localStorage.setItem("gk",$("gk").value.trim());localStorage.setItem("qk",$("qk").value.trim());$("settings").classList.remove("show");SER={};LIVEQ={};pollLive();if(S)drawMain(true);say("Roman","Settings saved on this device.")};
+$("setSave").onclick=()=>{localStorage.setItem("okey",$("okey").value.trim());localStorage.setItem("hap",$("hapChk").checked?"1":"0");localStorage.setItem("live_url",$("liveUrl").value.trim());localStorage.setItem("gk",$("gk").value.trim());localStorage.setItem("qk",$("qk").value.trim());$("settings").classList.remove("show");SER={};LIVEQ={};pollLive();if(S)drawMain(true);say("Roman","Settings saved on this device.")};
 // ---------- chat ----------
 const SYS="You are Roman, a paper-trading bot. Talk like a friendly Australian mate: short, simple sentences, no jargon. Only use the facts in the data. If you don't know, say so. You cannot place trades on command and never tell anyone to use real money. Be honest about losses.";
 function say(who,t,speak){const d=document.createElement("div");const b=document.createElement("b");b.textContent=who+": ";d.appendChild(b);d.appendChild(document.createTextNode(t));$("chat").appendChild(d);$("chat").scrollTop=1e9;if(speak&&who==="Roman")speakIt(t)}
@@ -310,14 +358,86 @@ function musicStart(){try{unlockAudio();
     next+=.52;beat++}};
   sched();MU={master,lp,timer:setInterval(sched,1000)}}catch(e){MU=null}}
 function musicStop(){if(!MU)return;const m=MU;MU=null;clearInterval(m.timer);try{m.master.gain.cancelScheduledValues(AC.currentTime);m.master.gain.setValueAtTime(m.master.gain.value,AC.currentTime);m.master.gain.linearRampToValueAtTime(0,AC.currentTime+1.2);setTimeout(()=>{try{m.master.disconnect()}catch(e){}},1500)}catch(e){}}
-function setMusic(on){musicOn=on;localStorage.setItem("mus",on?"1":"0");$("musicBtn").textContent=on?"Music on":"Music off";$("musicBtn").classList.toggle("on",on);
-  if(on){musicStart();toast(MU?"Music on. No sound? Flip the side switch to ring and turn the volume up.":"Your browser blocked the music. Tap the button again.")}else{musicStop();releaseAudio()}}
+function setMusic(on){musicOn=on;localStorage.setItem("mus",on?"1":"0");$("musicBtn").textContent=on?"Ambient on":"Ambient off";$("musicBtn").classList.toggle("on",on);
+  if(on){if(LIB.playing)LIB.pause();musicStart();toast(MU?"Ambient music on. No sound? Flip the side switch to ring and turn the volume up.":"Your browser blocked the music. Tap the button again.")}else{musicStop();releaseAudio()}}
 $("musicBtn").onclick=()=>setMusic(!musicOn);
-$("musicBtn").textContent="Music off";
+$("musicBtn").textContent="Ambient off";
+// ---------- music library (your own files stay on this device) ----------
+const P_=r=>new Promise((res,rej)=>{r.onsuccess=()=>res(r.result);r.onerror=()=>rej(r.error)});
+const fin=t=>new Promise((res,rej)=>{t.oncomplete=()=>res();t.onerror=()=>rej(t.error);t.onabort=()=>rej(t.error)});
+const fmtTime=s=>{s=Math.max(0,Math.floor(s||0));return Math.floor(s/60)+":"+String(s%60).padStart(2,"0")};
+const AUDIO_RE=/\.(mp3|m4a|aac|wav|flac|ogg|oga|opus|weba)$/i;
+const cleanName=n=>n.replace(/\.[^.]+$/,"").replace(/_/g," ").replace(/^\d{1,3}[ .-]+/,"").trim()||n;
+const LIB={db:null,tracks:[],cur:-1,shuffle:false,repeat:"off",playing:false,url:null,audio:new Audio(),
+ async open(){if(this.db)return;this.db=await new Promise((res,rej)=>{const q=indexedDB.open("roman-music",1);q.onupgradeneeded=()=>{q.result.createObjectStore("meta",{keyPath:"id",autoIncrement:true});q.result.createObjectStore("blobs")};q.onsuccess=()=>res(q.result);q.onerror=()=>rej(q.error)})},
+ async load(){try{await this.open();this.tracks=(await P_(this.db.transaction("meta").objectStore("meta").getAll())).sort((a,b)=>a.name.localeCompare(b.name,undefined,{numeric:true}));this.render()}catch(e){$("tracks").innerHTML='<div class="mut" style="padding:10px">Your browser cannot store music here (private browsing?).</div>'}},
+ async add(files){await this.open();let n=0,bad=0;for(const f of files){if(!(String(f.type).startsWith("audio/")||AUDIO_RE.test(f.name))){bad++;continue}
+   try{const t=this.db.transaction(["meta","blobs"],"readwrite");const id=await P_(t.objectStore("meta").add({name:cleanName(f.name),file:f.name,size:f.size,kind:"blob",added:Date.now()}));t.objectStore("blobs").put(f,id);await fin(t);n++}catch(e){toast("Ran out of space on this device after "+n+" songs.");break}}
+  if(navigator.storage&&navigator.storage.persist)navigator.storage.persist().catch(()=>{});await this.load();toast(n?`Added ${n} song${n>1?"s":""}.`+(bad?` Skipped ${bad} that were not music.`:""):"No music files found.")},
+ async blobOf(tr){if(tr.kind==="handle"){if(tr.handle.requestPermission)await tr.handle.requestPermission({mode:"read"});return tr.handle.getFile()}return P_(this.db.transaction("blobs").objectStore("blobs").get(tr.id))},
+ async play(i){const tr=this.tracks[i];if(!tr)return;if(musicOn)setMusic(false);try{const b=await this.blobOf(tr);if(!b)throw 0;if(this.url)URL.revokeObjectURL(this.url);this.url=URL.createObjectURL(b);this.audio.src=this.url;this.cur=i;await this.audio.play();this.playing=true}catch(e){this.playing=false;toast("Could not play that one.")}this.ui();this.meta(tr)},
+ pause(){this.audio.pause();this.playing=false;this.ui()},
+ toggle(){if(this.cur<0){if(this.tracks.length)this.play(this.shuffle?Math.floor(Math.random()*this.tracks.length):0);return}this.playing?this.pause():this.audio.play().then(()=>{this.playing=true;this.ui()}).catch(()=>{})},
+ next(auto){if(!this.tracks.length)return;let i;if(this.repeat==="one"&&auto)i=this.cur;else if(this.shuffle)i=Math.floor(Math.random()*this.tracks.length);else{i=this.cur+1;if(i>=this.tracks.length){if(this.repeat==="all"||!auto)i=0;else{this.pause();this.cur=-1;this.ui();return}}}this.play(i)},
+ prev(){if(this.audio.currentTime>3){this.audio.currentTime=0;return}this.play(this.cur>0?this.cur-1:this.tracks.length-1)},
+ async remove(id){await this.open();const t=this.db.transaction(["meta","blobs"],"readwrite");t.objectStore("meta").delete(id);t.objectStore("blobs").delete(id);await fin(t);const c=this.tracks[this.cur];if(c&&c.id===id){this.pause();this.audio.removeAttribute("src");this.cur=-1}await this.load()},
+ async clear(){await this.open();const t=this.db.transaction(["meta","blobs"],"readwrite");t.objectStore("meta").clear();t.objectStore("blobs").clear();await fin(t);this.pause();this.cur=-1;await this.load()},
+ async folder(){if(!window.showDirectoryPicker){toast("Connecting a folder needs Chrome or Edge on a computer. On iPhone, use Add songs.");return}
+  try{const dir=await window.showDirectoryPicker();await this.open();let n=0;const walk=async d=>{for await(const [name,h] of d.entries()){if(h.kind==="directory")await walk(h);else if(AUDIO_RE.test(name)){const f=await h.getFile();const t=this.db.transaction("meta","readwrite");t.objectStore("meta").add({name:cleanName(name),file:name,size:f.size,kind:"handle",handle:h,added:Date.now()});await fin(t);n++}}};
+   await walk(dir);await this.load();toast(n?`Connected ${n} songs from that folder. They play straight from your computer.`:"No music files in that folder.")}catch(e){}},
+ meta(tr){if("mediaSession"in navigator){try{navigator.mediaSession.metadata=new MediaMetadata({title:tr.name,artist:"Roman's music"});const m=navigator.mediaSession;m.setActionHandler("play",()=>this.toggle());m.setActionHandler("pause",()=>this.pause());m.setActionHandler("nexttrack",()=>this.next());m.setActionHandler("previoustrack",()=>this.prev())}catch(e){}}},
+ ui(){const tr=this.tracks[this.cur];$("npTitle").textContent=tr?tr.name:"Nothing playing";$("npSub").textContent=tr?(this.playing?"Playing":"Paused"):(this.tracks.length?`${this.tracks.length} songs ready`:"Add songs to start");$("mPlay").innerHTML=this.playing?"&#9208;":"&#9654;";
+  $("mShuf").classList.toggle("on",this.shuffle);$("mRep").textContent="Repeat "+this.repeat;$("mRep").classList.toggle("on",this.repeat!=="off");document.querySelectorAll(".tr").forEach(e=>e.classList.toggle("cur",!!tr&&+e.dataset.i===this.cur))},
+ render(){const box=$("tracks");box.innerHTML="";if(!this.tracks.length){box.innerHTML='<div class="mut" style="padding:12px">No songs yet. Tap <b>Add songs</b> and pick files from your phone or computer (your own MP3s, M4As and so on).</div>';this.ui();return}
+  this.tracks.forEach((t,i)=>{const d=document.createElement("div");d.className="tr";d.dataset.i=i;const n=document.createElement("span");n.className="n";n.textContent=t.name;const s=document.createElement("small");s.textContent=(t.size/1048576).toFixed(1)+" MB"+(t.kind==="handle"?" · on computer":"");
+   const x=document.createElement("button");x.textContent="✕";x.title="Remove";x.onclick=e=>{e.stopPropagation();this.remove(t.id)};d.append(n,s,x);d.onclick=()=>this.play(i);box.appendChild(d)});this.ui()}};
+LIB.audio.addEventListener("ended",()=>LIB.next(true));LIB.audio.addEventListener("timeupdate",()=>{const a=LIB.audio;$("npCur").textContent=fmtTime(a.currentTime);if(a.duration)$("npSeek").value=Math.round(a.currentTime/a.duration*1000)});
+LIB.audio.addEventListener("loadedmetadata",()=>{$("npDur").textContent=fmtTime(LIB.audio.duration)});
+$("npSeek").oninput=()=>{const a=LIB.audio;if(a.duration)a.currentTime=$("npSeek").value/1000*a.duration};$("mVol").oninput=()=>{LIB.audio.volume=$("mVol").value/100};
+$("mPlay").onclick=()=>LIB.toggle();$("mNext").onclick=()=>LIB.next();$("mPrev").onclick=()=>LIB.prev();
+$("mShuf").onclick=()=>{LIB.shuffle=!LIB.shuffle;LIB.ui()};$("mRep").onclick=()=>{LIB.repeat={off:"all",all:"one",one:"off"}[LIB.repeat];LIB.ui()};
+$("mAdd").onclick=()=>$("mFile").click();$("mFile").onchange=e=>{LIB.add([...e.target.files]);e.target.value=""};$("mFolder").onclick=()=>LIB.folder();
+$("mClear").onclick=()=>{if(confirm("Remove every song from this device's library? Your original files are not touched."))LIB.clear()};
+// ---------- Spotify (official embedded player, nothing is downloaded) ----------
+function spotifyEmbed(u){const m=/open\.spotify\.com\/(?:intl-[a-z]+\/)?(playlist|album|track|artist|episode|show)\/([A-Za-z0-9]{10,30})/.exec(String(u||""));return m?{type:m[1],id:m[2],src:`https://open.spotify.com/embed/${m[1]}/${m[2]}`}:null}
+function renderSpot(){let list=[];try{list=JSON.parse(localStorage.getItem("spot")||"[]")}catch(e){}const box=$("spList");box.innerHTML="";
+  list.forEach((it,i)=>{const e=spotifyEmbed("open.spotify.com/"+it.type+"/"+it.id);if(!e)return;const d=document.createElement("div");d.className="sp";const f=document.createElement("iframe");f.src=e.src;f.height=(e.type==="track"||e.type==="episode")?152:352;f.allow="autoplay; clipboard-write; encrypted-media; fullscreen; picture-in-picture";f.loading="lazy";
+   const b=document.createElement("button");b.textContent="✕";b.title="Remove";b.onclick=()=>{list.splice(i,1);localStorage.setItem("spot",JSON.stringify(list));renderSpot()};d.append(b,f);box.appendChild(d)})}
+$("spAdd").onclick=()=>{const e=spotifyEmbed($("spUrl").value);if(!e){toast("That does not look like a Spotify link. In Spotify use Share, then Copy link.");return}let list=[];try{list=JSON.parse(localStorage.getItem("spot")||"[]")}catch(_){}
+  if(!list.some(x=>x.id===e.id)){list.push({type:e.type,id:e.id});localStorage.setItem("spot",JSON.stringify(list))}$("spUrl").value="";renderSpot()};
+// ---------- Roman's requests: Approve / Deny ----------
+let ISS=null,REL=[];
+const repoSlug=()=>{const o=location.hostname.split(".")[0],r=location.pathname.split("/")[1];return location.hostname.endsWith("github.io")&&o&&r?`${o}/${r}`:(CFG.repo||"")};
+async function loadIssues(){const r=repoSlug();if(!r)return;try{const x=await fetch(`https://api.github.com/repos/${r}/issues?labels=roman-request&state=all&per_page=100`);if(!x.ok)return;const j=await x.json();ISS={};
+  j.forEach(i=>{const m=/^Roman request #(\d+):/.exec(i.title||"");if(m)ISS[m[1]]={label:(i.labels||[]).some(l=>l.name==="approved")?"approved":"denied",url:i.html_url}});if(S)renderProps()}catch(e){}}
+async function loadReleases(){try{REL=(await (await fetch("releases.json?t="+Date.now())).json()).releases||[];if(S)renderProps()}catch(e){}}
+function propStatus(p){const t=String(p.title).toLowerCase().trim();
+  for(const r of REL.slice().reverse()){if((r.done||[]).some(x=>String(x).toLowerCase().trim()===t))return{k:"done",txt:"Done in update "+r.version+" ✓"};const d=(r.declined||[]).find(x=>String(x.title).toLowerCase().trim()===t);if(d)return{k:"declined",txt:"Claude says no: "+d.why}}
+  const i=ISS&&ISS[p.id];if(i)return i.label==="approved"?{k:"approved",txt:"Approved. Waiting for Claude to build it."}:{k:"denied",txt:"You said no. Roman won't change this."};return{k:"waiting",txt:"Waiting for your OK"}}
+function renderProps(){const ps=(S.proposals||[]).slice().reverse();const box=$("props");
+  if(!ps.length){box.innerHTML='<span class="mut">Once a week Roman writes down changes he would like to make to himself. He can not change his own code or this screen: you press Approve or Deny.</span>';return}
+  box.innerHTML=ps.map(p=>{const s=propStatus(p);const a=s.k==="waiting"?`<div class="acts"><button class="ok" data-a="approve" data-id="${esc(p.id)}">Approve</button><button class="no" data-a="deny" data-id="${esc(p.id)}">Deny</button></div>`:s.k==="approved"?`<div class="acts"><button data-a="copy" data-id="${esc(p.id)}">Copy request for Claude</button></div>`:"";
+    return`<div class="req"><span class="badge b-${p.severity==="major"?"major":"minor"}">${p.severity==="major"?"BIG CHANGE":"SMALL CHANGE"}</span> <b>${esc(p.title)}</b> <small>${esc(p.t)}</small><br><span class="mut">${esc(p.why)}</span><br><span class="st ${s.k}">${esc(s.txt)}</span>${a}</div>`}).join("")}
+$("props").onclick=e=>{const b=e.target.closest("button[data-a]");if(!b||!S)return;const p=(S.proposals||[]).find(x=>String(x.id)===b.dataset.id);if(!p)return;
+  if(b.dataset.a==="copy"){const t=`Roman's approved request #${p.id}: ${p.title}. Why Roman asked: ${p.why} Please build it into Roman, test it, and send me the updated files.`;(navigator.clipboard?navigator.clipboard.writeText(t):Promise.reject()).then(()=>toast("Copied. Paste it to Claude in any chat.")).catch(()=>toast(t));return}
+  decide(p,b.dataset.a)};
+async function decide(p,dec){const u=liveUrl(),key=localStorage.getItem("okey");if(!u||!key){toast("First add your helper address and approval password in Settings.");return}
+  try{const r=await fetch(u+"/decision",{method:"POST",headers:{"Content-Type":"application/json","X-Owner-Key":key},body:JSON.stringify({id:p.id,decision:dec,title:p.title,why:p.why,severity:p.severity})});const j=await r.json().catch(()=>({}));
+   if(r.ok){toast(dec==="approve"?"Approved. It's on Claude's to-do list.":"Denied. Roman will not be asked to change this.");hapticBurst(2);if(dec==="approve")beep([[660,.1],[880,.15]]);await loadIssues()}else toast(j.error||"Something went wrong ("+r.status+")")}
+  catch(e){toast("Could not reach the helper. Check its address in Settings.")}}
+function renderErrors(){const e=(S.errors||[]).slice().reverse();$("errs").textContent=e.length?e.slice(0,40).map(x=>`${x.t.slice(5,16).replace("T"," ")} · ${x.w} · ${x.m}${x.n>1?"  (x"+x.n+")":""}`).join("\n"):"No errors. All good.";
+  const d=S.data_health||{},tot=Object.values(d).reduce((a,b)=>a+b,0);$("dh").textContent=tot?`Price sources used since the last restart: main ${d.yfinance||0}, backup Yahoo ${d.yahoo_direct||0}, backup Stooq ${d.stooq||0}, all failed ${d.failed||0}`:""}
+// ---------- tabs ----------
+let TAB=localStorage.getItem("tab")||"home";
+function setTab(t,user){if(!["home","market","roman","music","chat"].includes(t))t="home";TAB=t;localStorage.setItem("tab",t);
+  document.querySelectorAll("[data-tab]").forEach(e=>e.classList.toggle("on",e.dataset.tab===t));document.querySelectorAll("#nav button").forEach(b=>b.classList.toggle("on",b.dataset.t===t));
+  if(user){scrollTo({top:0,behavior:"smooth"});haptic(10)}
+  requestAnimationFrame(()=>{try{mainChart.draw();eqChart.draw();Object.values(MC).forEach(m=>m.chart.draw())}catch(e){}})}
+document.querySelectorAll("#nav button").forEach(b=>b.onclick=()=>setTab(b.dataset.t,true));
 // ---------- start ----------
 if("serviceWorker" in navigator)navigator.serviceWorker.register("sw.js");
-setSound(soundOn);tick();requestAnimationFrame(tapeLoop);
-(async()=>{try{CFG=await (await fetch("config.json?t="+Date.now())).json()}catch(e){}await loadState();pollLive();})();
-setInterval(loadState,60000);setInterval(pollLive,15000);
+setTab(TAB);renderSpot();if(window.indexedDB)LIB.load();setSound(soundOn);tick();requestAnimationFrame(tapeLoop);
+(async()=>{try{CFG=await (await fetch("config.json?t="+Date.now())).json()}catch(e){}await loadState();loadIssues();loadReleases();pollLive();})();
+setInterval(loadState,60000);setInterval(loadIssues,300000);setInterval(loadReleases,300000);setInterval(pollLive,15000);
 document.addEventListener("visibilitychange",()=>{if(!document.hidden){loadState();pollLive()}});
 </script></body></html>
