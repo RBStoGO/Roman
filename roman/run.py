@@ -17,7 +17,7 @@ def new_state():
             "signals": {}, "quant": {}, "ideas": [], "ideas_date": None, "heavy_at": None, "people_extra": {}, "people_date": None,
             "lifetime": {"since": None, "closed": 0, "wins": 0, "pnl": 0.0, "by_sym": {}}, "equity_daily": [], "day_start": {},
             "topic_watch": {}, "topics": [], "topics_date": None, "proposals": [], "proposals_date": None, "proposal_seq": 0,
-            "errors": [], "data_health": {}, "seen_release": None}
+            "errors": [], "data_health": {}, "seen_release": None, "daily": {}}
 
 def load():
     base = new_state()
@@ -132,11 +132,16 @@ def memory_mult(st, sym):
 def vol_scale(q):
     return max(0.3, min(1.0, C.TARGET_VOL / max(q["vol"], 0.05))) if q else 1.0
 
+def block_reason(c):
+    """Why a stock can never be the daily trade. Empty text = allowed. Everything else (weak trend, nervous market) only makes the bet smaller."""
+    r2 = c["r2"]
+    if not r2.get("liquid"): return "too thinly traded"
+    if r2.get("whale") == "out": return "a whale is selling"
+    if r2.get("people") == "out": return "a proven person is selling"
+    return ""
+
 def explore_ok(c):
-    """Hard safety rules for the one-trade-a-day buy. Roman is allowed to be braver here, never reckless."""
-    r2, q = c["r2"], c["q"] or {}
-    return (c["soft"] >= 3 and r2.get("liquid") and r2.get("risk_on") and r2.get("whale") != "out" and r2.get("people") != "out"
-            and (q.get("d50") is None or q["d50"] > -0.05))      # not far below its own 50-day average
+    return not block_reason(c)
 
 def make_bt(full, today):
     c, v = [x[0] for x in full], [x[1] for x in full]
@@ -211,7 +216,7 @@ def step(st, fetch, now, rng, titles_fn=lambda s: [], holdings_fn=lambda e: {}, 
     for s, e in list(herrs.items())[:5]: err(st, ts, "history", f"{s}: {e}")
     for s, full in fulls.items(): st["bt"][s] = make_bt(full, today)
     heavy = st.get("heavy_at") is None or (now - dt.datetime.fromisoformat(st["heavy_at"])).total_seconds() >= 1800
-    sig, quant, cands = {}, {}, []
+    sig, quant, cands, passed = {}, {}, [], 0
     taken = {s["sym"] for s in st["shadow"]}
     for sym in candidates:
         bt = st["bt"].get(sym)
@@ -231,6 +236,7 @@ def step(st, fetch, now, rng, titles_fn=lambda s: [], holdings_fn=lambda e: {}, 
             soft = int(r1["ok"]) + int(r2["score"] > 0) + int(bt["stats"]["n"] >= C.MIN_PAST_TRADES and bt["stats"]["avg"] > 0) + int(r2.get("news", 0) >= 0) + int(bool(r2.get("risk_on")))
             cands.append({"sym": sym, "soft": soft, "price": price, "r1": r1, "r2": r2, "c1": c1, "q": q})
         if not (r1["ok"] and r2["ok"] and c1["ok"]): continue
+        passed += 1
         add_idea(st, ts, "trade", sym, f"passes all team checks. {r1['note']}")
         if sym in taken or not can_trade or loss_hit: continue
         f = L.feats(r1, r2, st["watch"].get(sym, {}).get("leader", False))
@@ -268,24 +274,33 @@ def step(st, fetch, now, rng, titles_fn=lambda s: [], holdings_fn=lambda e: {}, 
         A.trader_buy(st, sym, price, c2["spend"], ts, f)
         log(st, f"{ts} weighted coin ({pt:.0%} heads) HEADS: BUY {sym} @ {price:.2f} ({c2['note']}) :: {boss['text']}")
         notify(f"Bought {sym} at {price:.2f}")
-    # one-trade-a-day rule: no buy yet today (New York day) by noon -> take the best SAFE small trade
+    # one-trade-a-day rule: no buy yet today (New York day) by noon -> take the best available trade (small, no coin flip)
+    daily_block = ""
     bought_today = any(t["side"] == "BUY" and to_et(t["t"]).date().isoformat() == et_day for t in st["trades"])
     if not bought_today and et.hour >= C.EXPLORE_HOUR_ET and not loss_hit and not st["dead"]:
         pool = [c for c in cands if explore_ok(c) and c["sym"] not in st["positions"]]
         lead = lambda c: st["watch"].get(c["sym"], {}).get("leader", False)
         pool.sort(key=lambda c: (c["soft"], L.score(st, L.feats(c["r1"], c["r2"], lead(c))), (c["q"] or {}).get("r60") or 0), reverse=True)
         done = False
-        for c in pool[:3]:
+        for c in pool[:5]:        # best first, no coin flip: this trade exists to collect real-world data
             mm, mnote = memory_mult(st, c["sym"])
-            c2 = A.checker_risk(st, c["sym"], c["price"], C.EXPLORE_SIZE * vol_scale(c["q"]) * mm)
-            if not c2["ok"]: continue
+            calm = 1.0 if c["r2"].get("risk_on") else 0.5      # nervous market: half of the half-size
+            c2 = A.checker_risk(st, c["sym"], c["price"], C.EXPLORE_SIZE * vol_scale(c["q"]) * mm * calm)
+            if not c2["ok"]: daily_block = c2["note"]; continue
             f = L.feats(c["r1"], c["r2"], lead(c)) + ["explore"]
             A.trader_buy(st, c["sym"], c["price"], c2["spend"], ts, f)
-            log(st, f"{ts} DAILY TRADE: no buy yet today, so BUY {c['sym']} @ {c['price']:.2f} at half size (safety score {c['soft']}/5). {c['r1']['note']} | {c['r2']['note']}")
-            notify(f"Bought {c['sym']} at {c['price']:.2f} (daily trade)")
+            log(st, f"{ts} DAILY TRADE (no coin flip): BUY {c['sym']} @ {c['price']:.2f}, {'quarter' if calm < 1 else 'half'} size, best of {len(pool)} options (safety score {c['soft']}/5). {c['r1']['note']} | {c['r2']['note']}")
+            notify(f"Bought {c['sym']} at {c['price']:.2f} (daily trade)", important=True)
             done = True; break
-        if not done and not any("No daily trade" in x and x.startswith(et_day) for x in st["log"][-10:]):
-            log(st, f"{et_day} No daily trade today: nothing passed the safety checks (market closed, risk-off, or nothing liquid and healthy).")
+        if not done and not pool: daily_block = "nothing available passes the minimum safety rules"
+    todays = [t for t in st["trades"] if t["side"] == "BUY" and to_et(t["t"]).date().isoformat() == et_day]
+    if todays: note = f"Bought {todays[-1]['sym']} today. Roman's daily trade is done."
+    elif loss_hit: note = "Paused: today's 3% loss limit was hit, so no new buys until tomorrow (New York time)."
+    elif et.hour < C.EXPLORE_HOUR_ET: note = f"No buy yet. If nothing better comes up, Roman takes the best available trade at {C.EXPLORE_HOUR_ET % 12 or 12} {'PM' if C.EXPLORE_HOUR_ET >= 12 else 'AM'} New York time."
+    elif not cands: note = "Nothing tradable right now: no price data for anything that is open for trading."
+    else: note = "Roman wants to trade but was blocked: " + (daily_block or "waiting for the next check") + "."
+    st["daily"] = {"date": et_day, "bought": bool(todays), "options": len(cands), "passed_all": passed, "note": note,
+                   "top": [{"s": c["sym"], "soft": c["soft"], "blocked": block_reason(c)} for c in sorted(cands, key=lambda c: -c["soft"])[:6]]}
     if heavy:   # the bigger tables are refreshed every 30 minutes (live prices come straight to the dashboard)
         st["signals"], st["quant"], st["heavy_at"] = sig, quant, now.isoformat(timespec="seconds")
         pick = list(st["positions"]) + sorted(quant, key=lambda k: abs(quant[k]["r60"] or 0), reverse=True)
