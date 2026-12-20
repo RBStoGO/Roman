@@ -20,15 +20,22 @@ def new_state():
             "errors": [], "data_health": {}, "seen_release": None, "daily": {}}
 
 def load():
+    """A missing file = first ever run (start fresh). A file that exists but can't be read is NEVER replaced
+    with a fresh $100,000 Roman (that would wipe his history and bring a dead Roman back): the run stops instead."""
     base = new_state()
+    if not os.path.exists(STATE): return base
     try:
-        with open(STATE) as f: base.update(json.load(f))
-    except Exception:
-        pass
+        with open(STATE) as f: saved = json.load(f)
+    except Exception as e:
+        raise RuntimeError(f"Roman's save file exists but could not be read ({e}). Stopping so nothing is wiped.")
+    if not isinstance(saved, dict): raise RuntimeError("Roman's save file is not a valid save. Stopping so nothing is wiped.")
+    base.update(saved)
     return base
 
 def save(st):
-    with open(STATE, "w") as f: json.dump(st, f)
+    tmp = STATE + ".tmp"          # write to a temp file first, so a crash can't leave half a save behind
+    with open(tmp, "w") as f: json.dump(st, f)
+    os.replace(tmp, STATE)
 
 def notify(msg, important=False):
     print("NOTIFY:", msg)
