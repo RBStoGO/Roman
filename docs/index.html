@@ -123,6 +123,7 @@ tr.row:hover,tr.row.sel{background:rgba(110,168,255,.1)}
   <div class="kpis" data-tab="home" id="kpis"></div>
   <div class="hint" data-tab="home">Swipe sideways to see every chart →</div><div data-tab="home" class="strip" id="strip"></div>
   <div class="grid">
+    <section data-tab="home" class="card full" style="animation-delay:.02s"><h2>Today's trade <span id="dailyBadge"></span></h2><div id="daily"></div></section>
     <section data-tab="home" class="card" style="animation-delay:.05s"><h2>Live chart<span class="tfs" id="tfs"></span></h2>
       <div class="symhead"><b id="selSym" style="font-size:18px">-</b><span class="p num" id="selPx">-</span><span class="num" id="selChg"></span><span class="chip" id="feedChip">static data</span></div>
       <div class="chartbox"><canvas id="cMain"></canvas></div></section>
@@ -304,6 +305,10 @@ function renderPos(){const ps=Object.entries(S.positions);$("pos").innerHTML=ps.
   $("trades").innerHTML=S.trades.length?S.trades.slice(-8).reverse().map(t=>`<tr><td class="mut">${esc(t.t.slice(5,16).replace("T"," "))}</td><td><span class="badge ${t.side==="BUY"?"b-trade":""}" style="${t.side==="SELL"?"background:#3a2a1d":""}">${t.side}</span></td><td><b>${esc(t.sym)}</b></td><td class="num">${t.price.toFixed(2)}</td><td class="num ${cls(t.pnl)}">${t.pnl!==undefined?money(t.pnl):""}</td></tr>`).join(""):`<tr><td colspan="5" class="empty">No trades yet.</td></tr>`}
 function renderHeat(){const gs=S.groups||[];$("heat").innerHTML=gs.length?gs.map(g=>{const k=Math.max(-1,Math.min(1,g.ret60/.15)),c=k>=0?`rgba(38,208,124,${.15+k*.55})`:`rgba(255,84,112,${.15-k*.55})`;return`<div class="tile" style="background:${c}">${esc(g.etf)}<small>${pct(g.ret60,1)} · vol ${g.vol_trend.toFixed(2)}x</small></div>`}).join(""):`<span class="mut">Roman ranks the market's groups once a day. Waiting for the first scan.</span>`}
 function renderIdeas(){const it=(S.ideas||[]).slice().reverse();$("ideas").innerHTML=it.length?it.map(i=>`<div><span class="badge b-${i.k}">${i.k==="found"?"FOUND":i.k==="trade"?"TRADE IDEA":"AI IDEA"}</span> <b>${esc(i.s)}</b> <small>${esc(i.t.slice(5,16).replace("T"," "))}</small><br>${esc(i.x)}</div>`).join(""):`<span class="mut">Roman posts what he finds here, without asking you.</span>`}
+function renderDaily(){const d=S.daily||{};if(!d.note){$("daily").innerHTML='<span class="mut">Waiting for Roman\'s next check.</span>';$("dailyBadge").innerHTML="";return}
+  $("dailyBadge").innerHTML=`<span class="badge ${d.bought?"b-trade":"b-found"}">${d.bought?"DONE":"WAITING"}</span>`;
+  const top=(d.top||[]).map(t=>`<tr><td><b>${esc(t.s)}</b></td><td class="num">${esc(t.soft)}/5</td><td class="${t.blocked?"dn":"up"}">${t.blocked?esc(t.blocked):"allowed"}</td></tr>`).join("");
+  $("daily").innerHTML=`<div>${esc(d.note)}</div><div class="mut" style="font-size:12px;margin:6px 0">${esc(d.options||0)} things open for trading right now, ${esc(d.passed_all||0)} passed every normal check.</div>`+(top&&!d.bought?`<div class="tw"><table><tr><th>Best options</th><th>Score</th><th>Daily trade</th></tr>${top}</table></div>`:"")}
 function renderMetrics(){const sells=S.trades.filter(t=>t.side==="SELL"),w=sells.filter(t=>t.pnl>0),l=sells.filter(t=>t.pnl<=0),gp=w.reduce((a,t)=>a+t.pnl,0),gl=-l.reduce((a,t)=>a+t.pnl,0),n=sells.length;
   const ex=S.experiment||{},hr=ex.real,sh=ex.shadow,eq=eqOf();const rows=[["Closed trades",n],["Avg win",w.length?money(gp/w.length):"-"],["Avg loss",l.length?money(-gl/l.length):"-"],["Profit factor",gl>0?(gp/gl).toFixed(2):(gp>0?"∞":"-")],["Expectancy / trade",n?money((gp-gl)/n):"-"],["Peak equity",money(S.peak||eq,0)],["Heads (real) win rate",hr?(100*hr.w/hr.n).toFixed(0)+"% of "+hr.n:"-"],["Tails (tracked) win rate",sh?(100*sh.w/sh.n).toFixed(0)+"% of "+sh.n:"-"]];
   $("metrics").innerHTML=rows.map(([a,b])=>`<div><span class="mut">${a}</span><b class="num">${b}</b></div>`).join("")}
@@ -314,7 +319,7 @@ function renderText(){const ex=S.experiment||{},row=(n,e)=>e?`${n}: ${e.n} trade
   $("log").textContent=(S.lessons?"LESSONS ROMAN WROTE FOR HIMSELF:\n"+S.lessons+"\n\n----\n\n":"")+S.log.slice().reverse().slice(0,25).join("\n\n");
   const bs=S.brain_status;$("brain").textContent=bs&&bs.providers.length?"Roman's AI: "+bs.providers.join(", ")+" (calls today: "+Object.entries(bs.used_today).map(([k,v])=>k+" "+v).join(", ")+")":"Roman's AI: not connected yet (he runs on rules)"}
 function render(){if(!S)return;if(!sel){sel=Object.keys(S.positions)[0]||watchSyms()[0]||"AAPL";renderTfs()}
-  renderKPIs();renderStrip();renderWatch();renderTape();renderQuant();renderPos();renderHeat();renderIdeas();renderProps();renderErrors();renderMetrics();renderText();
+  renderKPIs();renderDaily();renderStrip();renderWatch();renderTape();renderQuant();renderPos();renderHeat();renderIdeas();renderProps();renderErrors();renderMetrics();renderText();
   drawEq(eqChart._first===undefined);eqChart._first=1;renderMemory();
   drawMain(mainChart._first===undefined);mainChart._first=1;tick();
   if(lastTrades!==null&&S.trades.length>lastTrades){const t=S.trades[S.trades.length-1];hapticBurst(t.side==="BUY"?2:3);beep(t.side==="BUY"?[[660,.12],[880,.18]]:t.pnl>0?[[880,.12],[1175,.2]]:[[330,.2],[247,.25]])}
@@ -406,25 +411,29 @@ function renderSpot(){let list=[];try{list=JSON.parse(localStorage.getItem("spot
 $("spAdd").onclick=()=>{const e=spotifyEmbed($("spUrl").value);if(!e){toast("That does not look like a Spotify link. In Spotify use Share, then Copy link.");return}let list=[];try{list=JSON.parse(localStorage.getItem("spot")||"[]")}catch(_){}
   if(!list.some(x=>x.id===e.id)){list.push({type:e.type,id:e.id});localStorage.setItem("spot",JSON.stringify(list))}$("spUrl").value="";renderSpot()};
 // ---------- Roman's requests: Approve / Deny ----------
-let ISS=null,REL=[];
+let ISS=null,REL=[];const PENDING=new Set(),LOCALDEC={};
 const repoSlug=()=>{const o=location.hostname.split(".")[0],r=location.pathname.split("/")[1];return location.hostname.endsWith("github.io")&&o&&r?`${o}/${r}`:(CFG.repo||"")};
 async function loadIssues(){const r=repoSlug();if(!r)return;try{const x=await fetch(`https://api.github.com/repos/${r}/issues?labels=roman-request&state=all&per_page=100`);if(!x.ok)return;const j=await x.json();ISS={};
   j.forEach(i=>{const m=/^Roman request #(\d+):/.exec(i.title||"");if(m)ISS[m[1]]={label:(i.labels||[]).some(l=>l.name==="approved")?"approved":"denied",url:i.html_url}});if(S)renderProps()}catch(e){}}
 async function loadReleases(){try{REL=(await (await fetch("releases.json?t="+Date.now())).json()).releases||[];if(S)renderProps()}catch(e){}}
 function propStatus(p){const t=String(p.title).toLowerCase().trim();
   for(const r of REL.slice().reverse()){if((r.done||[]).some(x=>String(x).toLowerCase().trim()===t))return{k:"done",txt:"Done in update "+r.version+" ✓"};const d=(r.declined||[]).find(x=>String(x.title).toLowerCase().trim()===t);if(d)return{k:"declined",txt:"Claude says no: "+d.why}}
+  const l=LOCALDEC[p.id];if(l)return l==="approve"?{k:"approved",txt:"Approved. Waiting for Claude to build it."}:{k:"denied",txt:"You said no. Roman won't change this."};
   const i=ISS&&ISS[p.id];if(i)return i.label==="approved"?{k:"approved",txt:"Approved. Waiting for Claude to build it."}:{k:"denied",txt:"You said no. Roman won't change this."};return{k:"waiting",txt:"Waiting for your OK"}}
 function renderProps(){const ps=(S.proposals||[]).slice().reverse();const box=$("props");
   if(!ps.length){box.innerHTML='<span class="mut">Once a week Roman writes down changes he would like to make to himself. He can not change his own code or this screen: you press Approve or Deny.</span>';return}
-  box.innerHTML=ps.map(p=>{const s=propStatus(p);const a=s.k==="waiting"?`<div class="acts"><button class="ok" data-a="approve" data-id="${esc(p.id)}">Approve</button><button class="no" data-a="deny" data-id="${esc(p.id)}">Deny</button></div>`:s.k==="approved"?`<div class="acts"><button data-a="copy" data-id="${esc(p.id)}">Copy request for Claude</button></div>`:"";
+  box.innerHTML=ps.map(p=>{const s=propStatus(p);const a=PENDING.has(p.id)?'<div class="acts"><button disabled>Sending...</button></div>':s.k==="waiting"?`<div class="acts"><button class="ok" data-a="approve" data-id="${esc(p.id)}">Approve</button><button class="no" data-a="deny" data-id="${esc(p.id)}">Deny</button></div>`:s.k==="approved"?`<div class="acts"><button data-a="copy" data-id="${esc(p.id)}">Copy request for Claude</button></div>`:"";
     return`<div class="req"><span class="badge b-${p.severity==="major"?"major":"minor"}">${p.severity==="major"?"BIG CHANGE":"SMALL CHANGE"}</span> <b>${esc(p.title)}</b> <small>${esc(p.t)}</small><br><span class="mut">${esc(p.why)}</span><br><span class="st ${s.k}">${esc(s.txt)}</span>${a}</div>`}).join("")}
 $("props").onclick=e=>{const b=e.target.closest("button[data-a]");if(!b||!S)return;const p=(S.proposals||[]).find(x=>String(x.id)===b.dataset.id);if(!p)return;
   if(b.dataset.a==="copy"){const t=`Roman's approved request #${p.id}: ${p.title}. Why Roman asked: ${p.why} Please build it into Roman, test it, and send me the updated files.`;(navigator.clipboard?navigator.clipboard.writeText(t):Promise.reject()).then(()=>toast("Copied. Paste it to Claude in any chat.")).catch(()=>toast(t));return}
   decide(p,b.dataset.a)};
-async function decide(p,dec){const u=liveUrl(),key=localStorage.getItem("okey");if(!u||!key){toast("First add your helper address and approval password in Settings.");return}
+async function decide(p,dec){if(PENDING.has(p.id)||LOCALDEC[p.id])return;const u=liveUrl(),key=localStorage.getItem("okey");if(!u||!key){toast("First add your helper address and approval password in Settings.");return}
+  PENDING.add(p.id);renderProps();
   try{const r=await fetch(u+"/decision",{method:"POST",headers:{"Content-Type":"application/json","X-Owner-Key":key},body:JSON.stringify({id:p.id,decision:dec,title:p.title,why:p.why,severity:p.severity})});const j=await r.json().catch(()=>({}));
-   if(r.ok){toast(dec==="approve"?"Approved. It's on Claude's to-do list.":"Denied. Roman will not be asked to change this.");hapticBurst(2);if(dec==="approve")beep([[660,.1],[880,.15]]);await loadIssues()}else toast(j.error||"Something went wrong ("+r.status+")")}
-  catch(e){toast("Could not reach the helper. Check its address in Settings.")}}
+   if(r.ok||r.status===409){LOCALDEC[p.id]=dec;toast(r.status===409?"That one was already decided.":dec==="approve"?"Approved. It's on Claude's to-do list.":"Denied. Roman will not be asked to change this.");hapticBurst(2);if(dec==="approve"&&r.ok)beep([[660,.1],[880,.15]]);loadIssues()}
+   else toast(j.error||"Something went wrong ("+r.status+")")}
+  catch(e){toast("Could not reach the helper. Check its address in Settings.")}
+  finally{PENDING.delete(p.id);renderProps()}}
 function renderErrors(){const e=(S.errors||[]).slice().reverse();$("errs").textContent=e.length?e.slice(0,40).map(x=>`${x.t.slice(5,16).replace("T"," ")} · ${x.w} · ${x.m}${x.n>1?"  (x"+x.n+")":""}`).join("\n"):"No errors. All good.";
   const d=S.data_health||{},tot=Object.values(d).reduce((a,b)=>a+b,0);$("dh").textContent=tot?`Price sources used since the last restart: main ${d.yfinance||0}, backup Yahoo ${d.yahoo_direct||0}, backup Stooq ${d.stooq||0}, all failed ${d.failed||0}`:""}
 // ---------- tabs ----------

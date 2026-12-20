@@ -1,6 +1,30 @@
-{"releases": [
-  {"version": "2026-12-19", "date": "2026-12-19",
+{
+ "releases": [
+  {
+   "version": "2026-12-19",
+   "date": "2026-12-19",
    "notes": "Approve/Deny buttons, error log, backup price sources, tabs and a sleeker look, music library.",
-   "done": ["Add error log in dashboard", "Add data source redundancy"],
-   "declined": [{"title": "Implement SQLite WAL mode", "why": "Roman keeps everything in one small JSON file and has no database, so there is nothing for this to improve."}]}
-]}
+   "done": [
+    "Add error log in dashboard",
+    "Add data source redundancy"
+   ],
+   "declined": [
+    {
+     "title": "Implement SQLite WAL mode",
+     "why": "Roman keeps everything in one small JSON file and has no database, so there is nothing for this to improve."
+    }
+   ]
+  },
+  {
+   "version": "2026-12-20",
+   "date": "2026-12-20",
+   "notes": "Daily trade now always happens (best available, no coin flip). New 'Today's trade' panel. Approve button can't double-create requests.",
+   "done": [
+    "Add error logging dashboard",
+    "Add error log in dashboard",
+    "Add data source redundancy"
+   ],
+   "declined": []
+  }
+ ]
+}
