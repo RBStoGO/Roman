@@ -1,7 +1,7 @@
 import json, os, random, datetime as dt
 from concurrent.futures import ThreadPoolExecutor
 from zoneinfo import ZoneInfo
-from . import config as C, agents as A, data as D, signals as S, learn as L, discovery as X, people as P, llm as LLM, chat as CH, telegram as TG
+from . import config as C, exits as XT, agents as A, data as D, signals as S, learn as L, discovery as X, people as P, llm as LLM, chat as CH, telegram as TG
 from .ideas import add_idea
 from .universe import UNIVERSE, all_symbols
 
@@ -15,9 +15,9 @@ def new_state():
             "people": {"pending": [], "track": {}, "seen": []},
             "brain": LLM.new_brain(), "lessons": "", "lessons_date": None, "tg_offset": 0,
             "signals": {}, "quant": {}, "ideas": [], "ideas_date": None, "heavy_at": None, "people_extra": {}, "people_date": None,
-            "lifetime": {"since": None, "closed": 0, "wins": 0, "pnl": 0.0, "by_sym": {}}, "equity_daily": [], "day_start": {},
+            "lifetime": {"since": None, "closed": 0, "wins": 0, "pnl": 0.0, "by_sym": {}, "exits": {}}, "equity_daily": [], "day_start": {},
             "topic_watch": {}, "topics": [], "topics_date": None, "proposals": [], "proposals_date": None, "proposal_seq": 0,
-            "errors": [], "data_health": {}, "seen_release": None, "daily": {}}
+            "errors": [], "data_health": {}, "seen_release": None, "daily": {}, "exit_rules": {}}
 
 def load():
     """A missing file = first ever run (start fresh). A file that exists but can't be read is NEVER replaced
@@ -102,6 +102,7 @@ def fetch_many(fetch, syms, period, workers=8):
     return out, errs
 
 def exit_reason(r, days):
+    """The old fixed 8% / 16% rule. Still used for any trade that has no planned levels."""
     return "stop loss" if r <= -C.STOP_LOSS else "take profit" if r >= C.TAKE_PROFIT else "time exit" if days >= C.MAX_HOLD_DAYS else None
 
 def manage_shadows(st, live, now):
@@ -111,7 +112,7 @@ def manage_shadows(st, live, now):
         h = live.get(s["sym"])
         if not h: keep.append(s); continue
         r = h[-1][0] / s["entry"] - 1
-        if exit_reason(r, (now - dt.datetime.fromisoformat(s["opened"])).days):
+        if XT.check(s, h[-1][0], (now - dt.datetime.fromisoformat(s["opened"])).days):
             net = r - 2 * C.FEE
             L.update(st, s["feats"], net > 0, "shadow", net)
         else:
@@ -124,10 +125,16 @@ def to_et(ts):
     d = ts if isinstance(ts, dt.datetime) else dt.datetime.fromisoformat(ts)
     return d.replace(tzinfo=dt.timezone.utc).astimezone(NY)
 
-def record_close(st, sym, pnl, ts):
-    """Lifetime memory: totals and per-stock track record are kept forever (the trade list itself is trimmed)."""
+def record_close(st, sym, pnl, ts, p=None, why=None):
+    """Lifetime memory: totals and per-stock track record are kept forever (the trade list itself is trimmed).
+    Also keeps score of which kind of stop/target works for which kind of trade (shown on the dashboard)."""
     lt = st["lifetime"]
     lt["closed"] += 1; lt["wins"] += int(pnl > 0); lt["pnl"] = round(lt["pnl"] + pnl, 2)
+    if p and p.get("kind") and why:
+        e = lt.setdefault("exits", {}).setdefault(f"{p['kind']}|{p.get('style', 'standard')}",
+                                                   {"n": 0, "w": 0, "pnl": 0.0, "stop": 0, "be": 0, "tp": 0, "time": 0})
+        e["n"] += 1; e["w"] += int(pnl > 0); e["pnl"] = round(e["pnl"] + pnl, 2)
+        e["stop" if why == "stop loss" else "be" if why == "breakeven stop" else "tp" if why == "take profit" else "time"] += 1
     b = lt["by_sym"].setdefault(sym, {"n": 0, "w": 0, "pnl": 0.0})
     b["n"] += 1; b["w"] += int(pnl > 0); b["pnl"] = round(b["pnl"] + pnl, 2)
 
@@ -192,12 +199,16 @@ def step(st, fetch, now, rng, titles_fn=lambda s: [], holdings_fn=lambda e: {}, 
             price = live[sym][-1][0]
             p["last"] = price
             p["days"] = (now - dt.datetime.fromisoformat(p["opened"])).days
-            why = exit_reason(price / p["entry"] - 1, p["days"])
+            if p.get("sl") is None:      # a trade bought before stops existed: give it planned levels now, measured from its entry price
+                XT.attach(p, XT.plan(sym, p["entry"], [c for c, _ in live[sym]], XT.style_for(p.get("feats", []), 0.5)))
+                log(st, f"{ts} {sym}: added stop/target to a trade that had none ({XT.levels_text(p)})")
+            why = XT.check(p, price, p["days"])
             if why:
                 feats = p.get("feats", [])
+                closed = dict(p)
                 pnl = A.trader_sell(st, sym, price, ts, why)
                 L.update(st, feats, pnl > 0, "real", pnl / (p["qty"] * p["entry"]))
-                record_close(st, sym, pnl, ts)
+                record_close(st, sym, pnl, ts, closed, why)
                 notify(f"Sold {sym} ({why}) {'gain' if pnl > 0 else 'loss'} ${pnl:,.2f}")
     manage_shadows(st, live, now)
     if ask_fn:
@@ -270,7 +281,8 @@ def step(st, fetch, now, rng, titles_fn=lambda s: [], holdings_fn=lambda e: {}, 
         pt = L.take_prob(learned)
         heads = (rng.random() < pt) if C.LIVE_FLIP else True
         if not heads:
-            st["shadow"].append({"sym": sym, "entry": price, "opened": ts, "feats": f})
+            st["shadow"].append(XT.attach({"sym": sym, "entry": price, "opened": ts, "feats": f},
+                                          XT.plan(sym, price, [x for x, _ in hist], XT.style_for(f, learned))))
             log(st, f"{ts} weighted coin ({pt:.0%} heads) came up TAILS on {sym}: tracking it without money as a control trade. {boss['text']}")
             continue
         mm, mnote = memory_mult(st, sym)
@@ -278,9 +290,10 @@ def step(st, fetch, now, rng, titles_fn=lambda s: [], holdings_fn=lambda e: {}, 
         c2 = A.checker_risk(st, sym, price, boss["size_mult"] * vol_scale(q) * mm)
         if not c2["ok"]:
             log(st, f"{ts} {sym} passed research but blocked: {c2['note']}"); continue
-        A.trader_buy(st, sym, price, c2["spend"], ts, f)
-        log(st, f"{ts} weighted coin ({pt:.0%} heads) HEADS: BUY {sym} @ {price:.2f} ({c2['note']}) :: {boss['text']}")
-        notify(f"Bought {sym} at {price:.2f}")
+        pl = XT.plan(sym, price, [x for x, _ in hist], XT.style_for(f, learned))
+        A.trader_buy(st, sym, price, c2["spend"], ts, f, pl)
+        log(st, f"{ts} weighted coin ({pt:.0%} heads) HEADS: BUY {sym} @ {price:.2f} ({c2['note']}) | {XT.levels_text(pl)} :: {boss['text']}")
+        notify(f"Bought {sym} at {price:.2f}. Stop {pl['sl']:.4g}, target {pl['tp']:.4g}")
     # one-trade-a-day rule: no buy yet today (New York day) by noon -> take the best available trade (small, no coin flip)
     daily_block = ""
     bought_today = any(t["side"] == "BUY" and to_et(t["t"]).date().isoformat() == et_day for t in st["trades"])
@@ -295,9 +308,10 @@ def step(st, fetch, now, rng, titles_fn=lambda s: [], holdings_fn=lambda e: {}, 
             c2 = A.checker_risk(st, c["sym"], c["price"], C.EXPLORE_SIZE * vol_scale(c["q"]) * mm * calm)
             if not c2["ok"]: daily_block = c2["note"]; continue
             f = L.feats(c["r1"], c["r2"], lead(c)) + ["explore"]
-            A.trader_buy(st, c["sym"], c["price"], c2["spend"], ts, f)
-            log(st, f"{ts} DAILY TRADE (no coin flip): BUY {c['sym']} @ {c['price']:.2f}, {'quarter' if calm < 1 else 'half'} size, best of {len(pool)} options (safety score {c['soft']}/5). {c['r1']['note']} | {c['r2']['note']}")
-            notify(f"Bought {c['sym']} at {c['price']:.2f} (daily trade)", important=True)
+            pl = XT.plan(c["sym"], c["price"], [x for x, _ in live[c["sym"]]], "explore")
+            A.trader_buy(st, c["sym"], c["price"], c2["spend"], ts, f, pl)
+            log(st, f"{ts} DAILY TRADE (no coin flip): BUY {c['sym']} @ {c['price']:.2f}, {'quarter' if calm < 1 else 'half'} size, best of {len(pool)} options (safety score {c['soft']}/5). {XT.levels_text(pl)}. {c['r1']['note']} | {c['r2']['note']}")
+            notify(f"Bought {c['sym']} at {c['price']:.2f} (daily trade). Stop {pl['sl']:.4g}, target {pl['tp']:.4g}", important=True)
             done = True; break
         if not done and not pool: daily_block = "nothing available passes the minimum safety rules"
     todays = [t for t in st["trades"] if t["side"] == "BUY" and to_et(t["t"]).date().isoformat() == et_day]
@@ -322,6 +336,7 @@ def step(st, fetch, now, rng, titles_fn=lambda s: [], holdings_fn=lambda e: {}, 
     if not curve or (now - dt.datetime.fromisoformat(curve[-1][0])).total_seconds() >= 840:
         st["equity_curve"] = (curve + [[ts, round(A.equity(st), 2)]])[-800:]
     st["log"] = [str(x)[:700] for x in st["log"][-40:]]       # also trims logs saved by older versions
+    st["exit_rules"] = {"profiles": C.EXIT_PROFILES, "explore": {"sl_scale": C.EXPLORE_SL_SCALE, "rr": C.EXPLORE_RR}, "conviction": {"rr_bonus": C.CONVICTION_RR_BONUS}}
     st["updated"] = ts
     return st
 

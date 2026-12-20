@@ -1,0 +1,53 @@
+"""Stop loss and take profit for every trade.
+
+Every buy gets a planned stop (sell if it falls this far) and a target (sell and take the money here) the moment it is bought.
+The levels are scaled to the stock's own typical daily move, so calm stocks get tight stops and wild coins get room.
+Different kinds of trade get different levels: stocks, crypto and futures each have their own profile (config.EXIT_PROFILES),
+daily "explore" trades are tighter and quicker, and trades with proven reasons are given more room to run."""
+from . import config as C, signals as S
+from .universe import UNIVERSE
+
+def kind_of(sym):
+    k = UNIVERSE.get(sym, (None,))[0]
+    if k: return k
+    return "crypto" if sym.endswith("-USD") else "future" if sym.endswith("=F") else "stock"
+
+def plan(sym, entry, closes, style="standard"):
+    """Planned levels for a new trade. style: 'standard', 'explore' (daily trade, no coin flip) or 'conviction' (proven reasons)."""
+    kind = kind_of(sym); prof = C.EXIT_PROFILES[kind]
+    dm = S.daily_move(closes)
+    risk = dm * prof["sl_dm"] if dm else C.STOP_LOSS            # no price history to measure: fall back to the old fixed 8%
+    rr = prof["rr"]
+    if style == "explore":
+        risk *= C.EXPLORE_SL_SCALE; rr = C.EXPLORE_RR
+    elif style == "conviction":
+        rr += C.CONVICTION_RR_BONUS
+    risk = max(prof["sl_min"], min(prof["sl_max"], risk))
+    return {"kind": kind, "style": style, "rr": round(rr, 2), "risk": round(risk, 4), "be_r": prof["be_r"],
+            "sl": entry * (1 - risk), "sl0": entry * (1 - risk), "tp": entry * (1 + risk * rr), "be": False}
+
+def style_for(feats, learned):
+    if "explore" in feats: return "explore"
+    return "conviction" if learned >= C.CONVICTION_SCORE or "whale_in" in feats else "standard"
+
+def check(p, price, days):
+    """Should this trade be sold now? Returns the reason, or None. Also moves the stop up to break-even once the trade is
+    far enough in profit. Works on positions and on tracked 'tails' trades; anything without planned levels uses the old fixed 8%/16%."""
+    entry = p["entry"]
+    if p.get("sl") is None or p.get("tp") is None:
+        r = price / entry - 1
+        return "stop loss" if r <= -C.STOP_LOSS else "take profit" if r >= C.TAKE_PROFIT else "time exit" if days >= C.MAX_HOLD_DAYS else None
+    if p.get("be_r") and not p.get("be") and price >= entry + p["be_r"] * (entry - p["sl0"]):
+        p["sl"] = max(p["sl"], entry * (1 + 2 * C.FEE)); p["be"] = True      # can no longer turn into a loss (fees included)
+    if price <= p["sl"]: return "breakeven stop" if p.get("be") else "stop loss"
+    if price >= p["tp"]: return "take profit"
+    return "time exit" if days >= C.MAX_HOLD_DAYS else None
+
+def levels_text(p):
+    if p.get("sl") is None: return ""
+    return f"stop {p['sl']:.4g} (-{p['risk']:.1%}), target {p['tp']:.4g} (+{p['risk'] * p['rr']:.1%}), {p['kind']}/{p['style']}"
+
+def attach(p, plan_):
+    """Copy a plan onto a position or tracked trade."""
+    if plan_: p.update(plan_)
+    return p

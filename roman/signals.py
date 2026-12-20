@@ -43,3 +43,11 @@ def quant(closes, vols):
     s50, va = sma(closes, 50, n - 1), sma(vols, 20, n - 1)
     return {"r20": r(20), "r60": r(60), "vol": round(vol, 3), "rsi": round(rsi, 1),
             "d50": round(closes[-1] / s50 - 1, 4) if s50 else None, "vx": round(vols[-1] / va, 2) if va else None}
+
+def daily_move(closes, n=None):
+    """The stock's 'typical daily move': the average size of its last n day-to-day price changes, as a fraction of price
+    (0.02 = it usually moves 2% a day). A close-to-close cousin of ATR, because Roman's price feed only keeps closes."""
+    n = n or C.DM_DAYS
+    if len(closes) < n + 1: return None
+    seg = [abs(closes[i] / closes[i - 1] - 1) for i in range(len(closes) - n, len(closes)) if closes[i - 1] > 0]
+    return sum(seg) / len(seg) if seg else None

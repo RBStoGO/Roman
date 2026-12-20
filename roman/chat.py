@@ -18,6 +18,9 @@ def rules_reply(st, q):
     if _has(q, "why", "last trade", "bought"):
         buys = [x for x in st["log"] if "BUY" in x]
         return buys[-1][:600] if buys else "Haven't made a trade yet. Everything has to pass my team first."
+    if _has(q, "stop", "stops", "target", "targets", "stoploss"):
+        out = [f"{k}: stop {p['sl']:.4g}, target {p['tp']:.4g}" for k, p in st["positions"].items() if p.get("sl") is not None]
+        return ("Here's where I'd sell: " + "; ".join(out) + ".") if out else "Nothing open right now, so no stops or targets yet."
     if _has(q, "lesson", "lessons", "learn", "learned"): return st.get("lessons") or "Still collecting examples. Ask me again in a few days."
     return f"I've got ${eq:,.2f} left, {((eq / st['start'] - 1) * 100):+.1f}% since the start. {len(pos)} open trades."
 
@@ -30,6 +33,7 @@ def lifetime_summary(st):
 def context(st):
     eq = A.equity(st)
     return {"alive": not st["dead"], "equity": round(eq, 2), "start": st["start"], "open_positions": {k: round(p["last"] / p["entry"] - 1, 4) for k, p in st["positions"].items()},
+            "stops_and_targets": {k: {"stop": round(p["sl"], 4), "target": round(p["tp"], 4), "entry": round(p["entry"], 4), "kind": p.get("kind"), "style": p.get("style")} for k, p in st["positions"].items() if p.get("sl") is not None},
             "last_trades": [{"sym": t["sym"], "side": t["side"], "price": round(t["price"], 2), "pnl": round(t.get("pnl", 0), 2)} for t in st["trades"][-5:]],
             "market": st.get("climate", {}).get("note"), "learned": st.get("lessons", "")[:500], "heads_vs_tails": st.get("experiment", {}),
             "recent_team_notes": [x[:300] for x in st["log"][-3:]], "lifetime_memory": lifetime_summary(st)}

@@ -104,11 +104,17 @@ def boss_brief(sym, reports, learned):
     return {"size_mult": size_mult, "text": f"[Boss: confidence {learned:.0%}] " + text}
 
 # ---- Trader: the only one who touches the (paper) account
-def trader_buy(state, sym, price, spend, now, feats=None):
+def trader_buy(state, sym, price, spend, now, feats=None, plan=None):
+    """plan = the stop loss / take profit levels from exits.plan(); they are saved with the position and the BUY record."""
     qty = spend / (price * (1 + C.FEE))
     state["cash"] -= qty * price * (1 + C.FEE)
-    state["positions"][sym] = {"qty": qty, "entry": price, "last": price, "opened": now, "days": 0, "feats": feats or []}
-    state["trades"].append({"t": now, "sym": sym, "side": "BUY", "price": price, "qty": qty})
+    pos = {"qty": qty, "entry": price, "last": price, "opened": now, "days": 0, "feats": feats or []}
+    rec = {"t": now, "sym": sym, "side": "BUY", "price": price, "qty": qty}
+    if plan:
+        pos.update(plan)
+        rec.update({"sl": round(plan["sl"], 6), "tp": round(plan["tp"], 6), "style": plan["style"]})
+    state["positions"][sym] = pos
+    state["trades"].append(rec)
 
 def trader_sell(state, sym, price, now, why):
     p = state["positions"].pop(sym)

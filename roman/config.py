@@ -9,7 +9,7 @@ STOCK_HOURS = (os.environ.get("ROMAN_STOCK_HOURS") or "23x5").strip()
 # phone alerts: 'quiet' = only if Roman dies (he never asks permission; chat answers when YOU ask), 'all' = also every buy and sell
 NOTIFY = (os.environ.get("ROMAN_NOTIFY") or "quiet").strip()
 POSITION_PCT = 0.10      # each trade uses at most 10% of equity
-STOP_LOSS = 0.08
+STOP_LOSS = 0.08         # old fixed fallback: only used if a trade has no planned levels (e.g. a trade saved by an old version)
 TAKE_PROFIT = 0.16
 MAX_HOLD_DAYS = 20
 MAX_POSITIONS = 8
@@ -40,3 +40,19 @@ TARGET_VOL = 0.30         # wild stocks (volatility above 30%/yr) get smaller be
 EXPLORE_HOUR_ET = 12      # no buy yet today by noon New York time -> take the best safe small trade
 EXPLORE_SIZE = 0.5        # that trade is half size
 TRADES_KEPT = 300         # recent trades kept in full; lifetime totals are kept forever
+
+# --- stop loss and take profit, planned for EVERY trade (see exits.py)
+# The stop sits a number of "typical daily moves" (the stock's own average daily swing over the last 14 days) below the entry,
+# so a calm stock gets a tight stop and a wild coin gets room to breathe. The target is the risk times rr (rr 2 = aim to win twice what you risk).
+# sl_min / sl_max keep the stop sensible. be_r: once the trade is up that many times its risk, the stop moves up to break-even
+# (None = never; crypto whips around too much for that, so it keeps its original stop).
+EXIT_PROFILES = {
+    "stock":  {"sl_dm": 3.5, "rr": 2.0, "sl_min": 0.03,  "sl_max": 0.12, "be_r": 1.0},
+    "crypto": {"sl_dm": 4.0, "rr": 1.8, "sl_min": 0.06,  "sl_max": 0.18, "be_r": None},
+    "future": {"sl_dm": 3.0, "rr": 2.0, "sl_min": 0.015, "sl_max": 0.08, "be_r": 1.0},
+}
+DM_DAYS = 14               # how many days make up the "typical daily move"
+EXPLORE_SL_SCALE = 0.85    # daily no-coin-flip trades have less research behind them: tighter stop...
+EXPLORE_RR = 1.5           # ...and a nearer target (take the money sooner)
+CONVICTION_SCORE = 0.60    # a trade whose reasons have won this often for Roman (or with a whale buying) gets...
+CONVICTION_RR_BONUS = 0.5  # ...a target this much further away (let the good ones run)

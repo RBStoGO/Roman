@@ -126,7 +126,7 @@ tr.row:hover,tr.row.sel{background:rgba(110,168,255,.1)}
     <section data-tab="home" class="card full" style="animation-delay:.02s"><h2>Today's trade <span id="dailyBadge"></span></h2><div id="daily"></div></section>
     <section data-tab="home" class="card" style="animation-delay:.05s"><h2>Live chart<span class="tfs" id="tfs"></span></h2>
       <div class="symhead"><b id="selSym" style="font-size:18px">-</b><span class="p num" id="selPx">-</span><span class="num" id="selChg"></span><span class="chip" id="feedChip">static data</span></div>
-      <div class="chartbox"><canvas id="cMain"></canvas></div></section>
+      <div class="chartbox"><canvas id="cMain"></canvas></div><div class="mut" id="lvNote" style="font-size:12px;margin-top:8px"></div></section>
     <section data-tab="home" class="card" style="animation-delay:.1s"><h2>Watchlist <span class="mut" style="text-transform:none;letter-spacing:0">click to chart</span></h2><div class="scroll" style="max-height:420px"><table id="watch"></table></div></section>
     <section data-tab="home" class="card" style="animation-delay:.15s"><h2>Equity curve<span class="tfs" id="eqTfs"></span></h2><div class="chartbox sm"><canvas id="cEq"></canvas></div></section>
     <section data-tab="home" class="card" style="animation-delay:.2s"><h2>Open positions</h2><div class="tw"><table id="pos"></table></div><h2 style="margin-top:14px">Recent trades</h2><div class="tw"><table id="trades"></table></div></section>
@@ -136,6 +136,7 @@ tr.row:hover,tr.row.sel{background:rgba(110,168,255,.1)}
     <section data-tab="market" class="card" style="animation-delay:.3s"><h2>Groups that are working (60 days)</h2><div class="heat" id="heat"></div></section>
     <section data-tab="roman" class="card" style="animation-delay:.32s"><h2>Roman's own ideas <span class="mut" style="text-transform:none;letter-spacing:0">he acts on these himself, no approval</span></h2><div class="feed scroll" id="ideas" style="max-height:300px"></div></section>
     <section data-tab="roman" class="card" style="animation-delay:.33s"><h2>Roman's requests <span class="mut" style="text-transform:none;letter-spacing:0">he asks first before big changes</span></h2><div class="props scroll" id="props" style="max-height:300px"></div></section>
+    <section data-tab="roman" class="card full" style="animation-delay:.335s"><h2>Stops and targets <span class="mut" style="text-transform:none;letter-spacing:0">what works for which trade</span></h2><div class="log" id="exitRules"></div><div class="tw" style="margin-top:8px"><table id="exitStats"></table></div></section>
     <section data-tab="roman" class="card" style="animation-delay:.34s"><h2>Portfolio analytics</h2><div class="metrics" id="metrics"></div></section>
     <section data-tab="roman" class="card" style="animation-delay:.35s"><h2>Roman's memory <span class="mut" style="text-transform:none;letter-spacing:0">kept forever</span></h2><div class="metrics" id="memory"></div><div class="mut" style="font-size:11.5px;margin-top:8px" id="memNote"></div></section>
     <section data-tab="roman" class="card" style="animation-delay:.36s"><h2>What Roman learned (coin flips)</h2><div class="log" id="learn"></div></section>
@@ -195,6 +196,9 @@ $("soundBtn").onclick=()=>setSound(!soundOn,true);
 // ---------- animated numbers ----------
 function countTo(el,to,fmt){const from=el._v??to;el._v=to;if(REDUCED||from===to){el.textContent=fmt(to);return}const t0=performance.now();const f=t=>{const k=Math.min(1,(t-t0)/700),e=1-Math.pow(1-k,3);el.textContent=fmt(from+(to-from)*e);if(k<1)requestAnimationFrame(f)};requestAnimationFrame(f)}
 // ---------- charts ----------
+const fp=v=>Math.abs(v)>=100?v.toFixed(1):Math.abs(v)>=1?v.toFixed(2):v.toFixed(4);
+function levelsFor(sym){const p=S&&S.positions&&S.positions[sym];if(!p)return[];const L=[{v:p.entry,k:"IN",c:"#8b98a9"}];
+  if(p.sl!=null)L.push({v:p.sl,k:p.be?"BE":"SL",c:"#ff5470"});if(p.tp!=null)L.push({v:p.tp,k:"TP",c:"#26d07c"});return L.filter(l=>Number.isFinite(l.v))}
 class Chart{constructor(cv,o){this.cv=cv;this.o=o||{};this.d=null;this.prog=1;this.h=null;
   cv.addEventListener("mousemove",e=>this.mv(e));cv.addEventListener("mouseleave",()=>{this.h=null;this.draw()});
   if(!this.o.noAxis){let timer=null,scrub=false,sx=0,sy=0;     // press and HOLD on the chart, then slide your finger to read each point (with little taps)
@@ -215,10 +219,11 @@ class Chart{constructor(cv,o){this.cv=cv;this.o=o||{};this.d=null;this.prog=1;th
   cv.width=W*dpr;cv.height=H*dpr;const x=cv.getContext("2d");if(!x)return;x.scale(dpr,dpr);x.clearRect(0,0,W,H);
   const L=6,R=this.o.noAxis?6:58,T=8,B=this.o.noAxis?6:20,pw=W-L-R,ph=H-T-B,n=d.c.length,vh=d.v&&!this.o.noVol?ph*.22:0;
   const sma=(this.o.sma&&n>this.o.sma)?d.c.map((_,i)=>i<this.o.sma-1?null:d.c.slice(i-this.o.sma+1,i+1).reduce((a,b)=>a+b,0)/this.o.sma):null;
-  const vals=d.c.concat(sma?sma.filter(v=>v!=null):[]);let mn=Math.min(...vals),mx=Math.max(...vals);const pad=(mx-mn||1)*.08;mn-=pad;mx+=pad;
+  const vals=d.c.concat(sma?sma.filter(v=>v!=null):[]);let mn=Math.min(...vals),mx=Math.max(...vals);const rg0=(mx-mn)||Math.abs(mx)*.01||1,lvs=(this.lv||[]).filter(l=>l&&Number.isFinite(l.v));
+  lvs.filter(l=>l.v>=mn-2.5*rg0&&l.v<=mx+2.5*rg0).forEach(l=>{mn=Math.min(mn,l.v);mx=Math.max(mx,l.v)});const pad=(mx-mn||1)*.08;mn-=pad;mx+=pad;
   const X=i=>L+i/(n-1)*pw,Y=v=>T+(ph-vh)-(v-mn)/(mx-mn)*(ph-vh-4),upc=d.c[n-1]>=d.c[0],col=upc?"#26d07c":"#ff5470";
   x.strokeStyle="#16222f";x.lineWidth=1;x.fillStyle="#6f7d90";x.font="11px system-ui";x.textAlign="left";
-  for(let k=0;k<=4;k++){const v=mn+(mx-mn)*k/4,y=Y(v);x.beginPath();x.moveTo(L,y);x.lineTo(L+pw,y);x.stroke();if(!this.o.noAxis)x.fillText(v>=100?v.toFixed(1):v.toFixed(2),L+pw+6,y+4)}
+  for(let k=0;k<=4;k++){const v=mn+(mx-mn)*k/4,y=Y(v);x.beginPath();x.moveTo(L,y);x.lineTo(L+pw,y);x.stroke();if(!this.o.noAxis)x.fillText(fp(v),L+pw+6,y+4)}
   if(!this.o.noAxis&&d.t){x.textAlign="center";x.fillStyle="#6f7d90";const sp=this.span(d),m=Math.min(7,n),labs=[];    // labels are measured so they never overlap
     for(let k=m-1;k>=0;k--){const i=Math.round(k*(n-1)/(m-1)),s=this.axisT(d.t[i],sp),w=x.measureText(s).width,cx=Math.min(Math.max(X(i),w/2+2),W-R-w/2);if(labs.every(l=>Math.abs(l.cx-cx)>(l.w+w)/2+12))labs.push({s,cx,w})}
     labs.forEach(l=>x.fillText(l.s,l.cx,H-5))}
@@ -229,9 +234,12 @@ class Chart{constructor(cv,o){this.cv=cv;this.o=o||{};this.d=null;this.prog=1;th
   if(sma){x.beginPath();let s=false;sma.forEach((v,i)=>{if(v==null)return;s?x.lineTo(X(i),Y(v)):(x.moveTo(X(i),Y(v)),s=true)});x.strokeStyle="#f5b94a99";x.lineWidth=1.2;x.stroke()}
   x.restore();
   if(this.prog>=1){const ly=Y(d.c[n-1]);x.setLineDash([4,4]);x.strokeStyle=col+"88";x.beginPath();x.moveTo(L,ly);x.lineTo(L+pw,ly);x.stroke();x.setLineDash([]);
-   x.fillStyle=col;x.beginPath();x.arc(X(n-1),ly,3.5,0,7);x.fill();if(!this.o.noAxis){x.fillRect(L+pw+2,ly-8,R-4,16);x.fillStyle="#08110d";x.textAlign="left";x.font="bold 11px system-ui";x.fillText(d.c[n-1]>=100?d.c[n-1].toFixed(1):d.c[n-1].toFixed(2),L+pw+6,ly+4)}}
+   x.fillStyle=col;x.beginPath();x.arc(X(n-1),ly,3.5,0,7);x.fill();if(!this.o.noAxis){x.fillRect(L+pw+2,ly-8,R-4,16);x.fillStyle="#08110d";x.textAlign="left";x.font="bold 11px system-ui";x.fillText(fp(d.c[n-1]),L+pw+6,ly+4)}}
+  if(this.prog>=1)lvs.forEach(l=>{const out=l.v>mx||l.v<mn,ly2=Y(Math.max(mn,Math.min(mx,l.v)));x.save();x.setLineDash(l.k==="IN"?[2,4]:[6,3]);x.strokeStyle=l.c+(out?"77":"dd");x.lineWidth=l.k==="IN"?1:1.4;x.beginPath();x.moveTo(L,ly2);x.lineTo(L+pw,ly2);x.stroke();x.restore();
+   x.save();x.font="bold 10px system-ui";x.textAlign="left";if(this.o.noAxis){x.fillStyle=l.c;x.fillText(l.k,L+2,Math.max(T+9,ly2-3))}
+   else{const tx=(out?(l.v>mx?"\u25B2 ":"\u25BC "):"")+({IN:"ENTRY",SL:"STOP",BE:"BREAK-EVEN",TP:"TARGET"}[l.k]||l.k)+" "+fp(l.v),tw=x.measureText(tx).width,by2=Math.max(T,Math.min(T+ph-vh-14,ly2-7));x.fillStyle="#0c121cdd";x.fillRect(L+4,by2,tw+10,14);x.fillStyle=l.c;x.fillText(tx,L+9,by2+11)}x.restore()});
   if(this.h!=null&&this.prog>=1){const i=Math.max(0,Math.min(n-1,Math.round((this.h*W-L)/pw*(n-1)))),cx=X(i),cy=Y(d.c[i]);x.strokeStyle="#8b98a9";x.setLineDash([3,3]);x.beginPath();x.moveTo(cx,T);x.lineTo(cx,T+ph);x.stroke();x.setLineDash([]);
-   x.fillStyle="#fff";x.beginPath();x.arc(cx,cy,4,0,7);x.fill();const lines=[(this.o.fmt||(v=>v.toFixed(2)))(d.c[i]),d.t?this.fmtT(d.t[i],i):"",d.v&&!this.o.noVol?"vol "+(d.v[i]>=1e6?(d.v[i]/1e6).toFixed(1)+"M":d.v[i]>=1e3?(d.v[i]/1e3).toFixed(0)+"K":d.v[i]):""].filter(Boolean);
+   x.fillStyle="#fff";x.beginPath();x.arc(cx,cy,4,0,7);x.fill();const lines=[(this.o.fmt||fp)(d.c[i]),d.t?this.fmtT(d.t[i],i):"",d.v&&!this.o.noVol?"vol "+(d.v[i]>=1e6?(d.v[i]/1e6).toFixed(1)+"M":d.v[i]>=1e3?(d.v[i]/1e3).toFixed(0)+"K":d.v[i]):""].filter(Boolean);
    const bw=Math.max(...lines.map(l=>x.measureText(l).width))+16,bx=Math.min(Math.max(cx+10,L),W-bw-4),by=T+4;x.fillStyle="#0c121cee";x.strokeStyle="#2a3a50";x.beginPath();x.roundRect?x.roundRect(bx,by,bw,lines.length*16+10,8):x.rect(bx,by,bw,lines.length*16+10);x.fill();x.stroke();
    x.fillStyle="#e6edf3";x.textAlign="left";x.font="12px system-ui";lines.forEach((l,k)=>x.fillText(l,bx+8,by+18+k*16))}}}
 const mainChart=new Chart($("cMain"),{sma:20}),eqChart=new Chart($("cEq"),{noVol:true,fmt:v=>money(v,0)});
@@ -259,9 +267,15 @@ async function fetchTf(sym,t){const u=liveUrl();if(!u)return;const[iv,rg]=TFMAP[
 function seriesNow(){const s=SER[sel+"|"+tf];if(s)return s;const c=S.charts&&S.charts[sel];return c?{c:c.close,v:c.vol.map(x=>x*1000),t:null,saved:true}:null}
 function drawMain(anim){if(!S||!sel)return;const d=seriesNow();$("selSym").textContent=sel;const pq=priceOf(sel);
   if(pq){countTo($("selPx"),pq.p,v=>v>=100?v.toFixed(2):v.toFixed(3));if(pq.prev){const ch=pq.p/pq.prev-1;$("selChg").textContent=pct(ch);$("selChg").className="num "+cls(ch)}}
+  mainChart.lv=levelsFor(sel);lvNote();
   if(d){mainChart.o.daily=(tf==="3M"||tf==="1Y"||d.saved);mainChart.set(d,anim)}else{mainChart.d=null;const cv=$("cMain"),x=cv.getContext("2d");x&&x.clearRect(0,0,cv.width,cv.height)}
   if(!liveUrl())$("feedChip").textContent="saved data (30 min). Add the live helper in Settings for real-time"}
 function pickSym(s){sel=s;document.querySelectorAll(".mc").forEach(e=>e.classList.toggle("sel",e.dataset.s===s));document.querySelectorAll("tr.row").forEach(r=>r.classList.toggle("sel",r.dataset.s===s));if(liveUrl()&&!SER[s+"|"+tf]){pollLive();fetchTf(s,tf)}drawMain(true)}
+function lvNote(){const el=$("lvNote");if(!el)return;const p=S.positions[sel];
+  if(!p){el.innerHTML="Not held right now. The moment Roman buys, he plants a stop loss and a take profit and they show up on this chart.";return}
+  if(p.sl==null||p.tp==null){el.textContent="Held, but this trade was bought before stops existed. Roman adds them on his next check.";return}
+  const dn=(p.entry-p.sl)/p.entry,up=(p.tp-p.entry)/p.entry;
+  el.innerHTML=`Entry <b class="num">${fp(p.entry)}</b> \u00b7 `+(p.be?`<span class="up">Stop moved to break-even <b class="num">${fp(p.sl)}</b> (locked in at break-even)</span>`:`<span class="dn">Stop <b class="num">${fp(p.sl)}</b> (-${(dn*100).toFixed(1)}%)</span>`)+` \u00b7 <span class="up">Target <b class="num">${fp(p.tp)}</b> (+${(up*100).toFixed(1)}%)</span> \u00b7 <span class="mut">${esc(p.kind||"")}${p.style?" / "+esc(p.style):""}</span>`}
 const MC={};
 function stripData(sym){const l=LIVEQ[sym];if(l&&l.c&&l.c.length>1)return{c:l.c,t:l.t};const c=S.charts&&S.charts[sym];return c&&c.close.length>1?{c:c.close,t:null}:null}
 function renderStrip(){const syms=watchSyms().filter(s=>stripData(s)).slice(0,12),key=syms.join(",");const box=$("strip");
@@ -271,7 +285,7 @@ function renderStrip(){const syms=watchSyms().filter(s=>stripData(s)).slice(0,12
   syms.forEach(s=>{const m=MC[s],pq=priceOf(s),d=stripData(s),p=S.positions[s];if(!m||!d)return;
     if(pq){m.el.querySelector(".px").textContent=pq.p>=100?pq.p.toFixed(2):pq.p.toFixed(3);if(pq.prev){const ch=pq.p/pq.prev-1,e=m.el.querySelector(".ch");e.textContent=pct(ch);e.className="num ch "+cls(ch)}}
     const pl=m.el.querySelector(".pl");if(p){const r=p.last/p.entry-1;pl.innerHTML=`held · P/L <span class="${cls(r)}">${pct(r)} (${money(p.qty*(p.last-p.entry))})</span>`}else pl.innerHTML="&nbsp;";
-    m.el.classList.toggle("sel",s===sel);m.chart.set({c:d.c,t:d.t,v:null},m.fresh);m.fresh=false})}
+    m.el.classList.toggle("sel",s===sel);m.chart.lv=levelsFor(s);m.chart.set({c:d.c,t:d.t,v:null},m.fresh);m.fresh=false})}
 function renderTfs(){$("tfs").innerHTML=Object.keys(TFMAP).map(t=>`<button class="${t===tf?"on":""}" data-t="${t}">${t}</button>`).join("");$("tfs").querySelectorAll("button").forEach(b=>b.onclick=()=>{tf=b.dataset.t;renderTfs();if(liveUrl())fetchTf(sel,tf);drawMain(true)})}
 let eqMode="recent";
 function drawEq(anim){const cur=(eqMode==="all"?S.equity_daily:S.equity_curve)||[];$("eqTfs").innerHTML=["recent","all"].map(m=>`<button class="${m===eqMode?"on":""}" data-m="${m}">${m==="all"?"All time":"Recent"}</button>`).join("");
@@ -300,7 +314,7 @@ function renderQuant(){const q=S.quant||{},sg=S.signals||{},f=($("qf").value||""
     return`<tr class="row" data-s="${esc(s)}"><td><b>${esc(s)}</b></td><td class="num ${cls(a.r20)}">${pct(a.r20,1)}</td><td class="num ${cls(a.r60)}">${pct(a.r60,1)}</td><td class="num">${(a.vol*100).toFixed(0)}%</td><td class="num ${a.rsi>70?"dn":a.rsi<30?"up":""}">${a.rsi}</td><td class="num ${cls(a.d50)}">${pct(a.d50,1)}</td><td class="num">${a.vx==null?"-":a.vx+"x"}</td><td>${gt}</td></tr>`}).join("");
   $("quant").querySelectorAll("th").forEach(th=>th.onclick=()=>{const k=th.dataset.k;qsort=qsort.k===k?{k,d:-qsort.d}:{k,d:-1};renderQuant()});$("quant").querySelectorAll("tr.row").forEach(r=>r.onclick=()=>{pickSym(r.dataset.s);scrollTo({top:0,behavior:"smooth"})})}
 $("qf").oninput=()=>S&&renderQuant();
-function renderPos(){const ps=Object.entries(S.positions);$("pos").innerHTML=ps.length?`<tr><th>Symbol</th><th>Qty</th><th>Entry</th><th>Now</th><th>P/L</th></tr>`+ps.map(([k,p])=>`<tr class="row" data-s="${esc(k)}"><td><b>${esc(k)}</b></td><td class="num">${p.qty.toFixed(3)}</td><td class="num">${p.entry.toFixed(2)}</td><td class="num" data-px="${esc(k)}">${p.last.toFixed(2)}</td><td class="num ${cls(p.last/p.entry-1)}">${pct(p.last/p.entry-1)}</td></tr>`).join(""):`<tr><td colspan="5" class="empty">Nothing yet. Roman only buys what passes all four team checks.</td></tr>`;
+function renderPos(){const ps=Object.entries(S.positions);$("pos").innerHTML=ps.length?`<tr><th>Symbol</th><th>Qty</th><th>Entry</th><th>Now</th><th>Stop</th><th>Target</th><th>P/L</th></tr>`+ps.map(([k,p])=>`<tr class="row" data-s="${esc(k)}"><td><b>${esc(k)}</b></td><td class="num">${p.qty.toFixed(3)}</td><td class="num">${fp(p.entry)}</td><td class="num" data-px="${esc(k)}">${fp(p.last)}</td><td class="num dn">${p.sl!=null?fp(p.sl):"-"}</td><td class="num up">${p.tp!=null?fp(p.tp):"-"}</td><td class="num ${cls(p.last/p.entry-1)}">${pct(p.last/p.entry-1)}</td></tr>`).join(""):`<tr><td colspan="7" class="empty">Nothing yet. Roman buys what passes his team's checks, plus one small trade a day.</td></tr>`;
   $("pos").querySelectorAll("tr.row").forEach(r=>r.onclick=()=>pickSym(r.dataset.s));
   $("trades").innerHTML=S.trades.length?S.trades.slice(-8).reverse().map(t=>`<tr><td class="mut">${esc(t.t.slice(5,16).replace("T"," "))}</td><td><span class="badge ${t.side==="BUY"?"b-trade":""}" style="${t.side==="SELL"?"background:#3a2a1d":""}">${t.side}</span></td><td><b>${esc(t.sym)}</b></td><td class="num">${t.price.toFixed(2)}</td><td class="num ${cls(t.pnl)}">${t.pnl!==undefined?money(t.pnl):""}</td></tr>`).join(""):`<tr><td colspan="5" class="empty">No trades yet.</td></tr>`}
 function renderHeat(){const gs=S.groups||[];$("heat").innerHTML=gs.length?gs.map(g=>{const k=Math.max(-1,Math.min(1,g.ret60/.15)),c=k>=0?`rgba(38,208,124,${.15+k*.55})`:`rgba(255,84,112,${.15-k*.55})`;return`<div class="tile" style="background:${c}">${esc(g.etf)}<small>${pct(g.ret60,1)} · vol ${g.vol_trend.toFixed(2)}x</small></div>`}).join(""):`<span class="mut">Roman ranks the market's groups once a day. Waiting for the first scan.</span>`}
@@ -309,6 +323,13 @@ function renderDaily(){const d=S.daily||{};if(!d.note){$("daily").innerHTML='<sp
   $("dailyBadge").innerHTML=`<span class="badge ${d.bought?"b-trade":"b-found"}">${d.bought?"DONE":"WAITING"}</span>`;
   const top=(d.top||[]).map(t=>`<tr><td><b>${esc(t.s)}</b></td><td class="num">${esc(t.soft)}/5</td><td class="${t.blocked?"dn":"up"}">${t.blocked?esc(t.blocked):"allowed"}</td></tr>`).join("");
   $("daily").innerHTML=`<div>${esc(d.note)}</div><div class="mut" style="font-size:12px;margin:6px 0">${esc(d.options||0)} things open for trading right now, ${esc(d.passed_all||0)} passed every normal check.</div>`+(top&&!d.bought?`<div class="tw"><table><tr><th>Best options</th><th>Score</th><th>Daily trade</th></tr>${top}</table></div>`:"")}
+function renderExits(){const R=(S.exit_rules||{}),pr=R.profiles||{},nm={stock:"Stocks",crypto:"Crypto",future:"Futures"};
+  const lines=Object.entries(pr).map(([k,v])=>`${nm[k]||k}: stop ${v.sl_dm} typical daily moves below entry (never tighter than ${(v.sl_min*100).toFixed(1)}% or wider than ${(v.sl_max*100).toFixed(0)}%), target ${v.rr}x the risk`+(v.be_r?`, stop moves to break-even once up ${v.be_r}x the risk`:`, no break-even move (it whips around too much)`));
+  if(R.explore)lines.push(`Daily no-coin-flip trade: stop ${Math.round((1-R.explore.sl_scale)*100)}% tighter, target only ${R.explore.rr}x the risk (take the money sooner)`);
+  if(R.conviction)lines.push(`Trades with proven reasons: target ${R.conviction.rr_bonus} further out (let the good ones run)`);
+  $("exitRules").textContent=lines.length?lines.join("\n"):"Waiting for Roman's next check.";
+  const ex=(S.lifetime||{}).exits||{},rows=Object.entries(ex).sort((a,b)=>b[1].n-a[1].n);
+  $("exitStats").innerHTML=rows.length?`<tr><th>Trade type</th><th>Closed</th><th>Won</th><th>P/L</th><th>Stopped</th><th>Break-even</th><th>Target hit</th><th>Timed out</th></tr>`+rows.map(([k,e])=>`<tr><td><b>${esc(k.replace("|"," / "))}</b></td><td class="num">${e.n}</td><td class="num">${Math.round(100*e.w/e.n)}%</td><td class="num ${cls(e.pnl)}">${money(e.pnl)}</td><td class="num">${e.stop}</td><td class="num">${e.be}</td><td class="num">${e.tp}</td><td class="num">${e.time}</td></tr>`).join(""):`<tr><td class="empty">No finished trades with stops yet. Once Roman has closed a few, this shows which kind of stop and target is paying off for which kind of trade.</td></tr>`}
 function renderMetrics(){const sells=S.trades.filter(t=>t.side==="SELL"),w=sells.filter(t=>t.pnl>0),l=sells.filter(t=>t.pnl<=0),gp=w.reduce((a,t)=>a+t.pnl,0),gl=-l.reduce((a,t)=>a+t.pnl,0),n=sells.length;
   const ex=S.experiment||{},hr=ex.real,sh=ex.shadow,eq=eqOf();const rows=[["Closed trades",n],["Avg win",w.length?money(gp/w.length):"-"],["Avg loss",l.length?money(-gl/l.length):"-"],["Profit factor",gl>0?(gp/gl).toFixed(2):(gp>0?"∞":"-")],["Expectancy / trade",n?money((gp-gl)/n):"-"],["Peak equity",money(S.peak||eq,0)],["Heads (real) win rate",hr?(100*hr.w/hr.n).toFixed(0)+"% of "+hr.n:"-"],["Tails (tracked) win rate",sh?(100*sh.w/sh.n).toFixed(0)+"% of "+sh.n:"-"]];
   $("metrics").innerHTML=rows.map(([a,b])=>`<div><span class="mut">${a}</span><b class="num">${b}</b></div>`).join("")}
@@ -319,7 +340,7 @@ function renderText(){const ex=S.experiment||{},row=(n,e)=>e?`${n}: ${e.n} trade
   $("log").textContent=(S.lessons?"LESSONS ROMAN WROTE FOR HIMSELF:\n"+S.lessons+"\n\n----\n\n":"")+S.log.slice().reverse().slice(0,25).join("\n\n");
   const bs=S.brain_status;$("brain").textContent=bs&&bs.providers.length?"Roman's AI: "+bs.providers.join(", ")+" (calls today: "+Object.entries(bs.used_today).map(([k,v])=>k+" "+v).join(", ")+")":"Roman's AI: not connected yet (he runs on rules)"}
 function render(){if(!S)return;if(!sel){sel=Object.keys(S.positions)[0]||watchSyms()[0]||"AAPL";renderTfs()}
-  renderKPIs();renderDaily();renderStrip();renderWatch();renderTape();renderQuant();renderPos();renderHeat();renderIdeas();renderProps();renderErrors();renderMetrics();renderText();
+  renderKPIs();renderDaily();renderStrip();renderWatch();renderTape();renderQuant();renderPos();renderHeat();renderIdeas();renderProps();renderErrors();renderExits();renderMetrics();renderText();
   drawEq(eqChart._first===undefined);eqChart._first=1;renderMemory();
   drawMain(mainChart._first===undefined);mainChart._first=1;tick();
   if(lastTrades!==null&&S.trades.length>lastTrades){const t=S.trades[S.trades.length-1];hapticBurst(t.side==="BUY"?2:3);beep(t.side==="BUY"?[[660,.12],[880,.18]]:t.pnl>0?[[880,.12],[1175,.2]]:[[330,.2],[247,.25]])}

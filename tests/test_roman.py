@@ -780,3 +780,114 @@ def test_save_is_atomic_and_round_trips(tmp_path, monkeypatch):
     R.save(st)
     assert R.load()["cash"] == 123.0
     assert not (tmp_path / "state.json.tmp").exists()
+
+
+# ---------------- stop loss / take profit on every trade ----------------
+from roman import exits as XT
+
+def _closes(daily=0.01, n=60, start=100.0):
+    out, p = [], start
+    for i in range(n):
+        p *= 1 + (daily if i % 2 else -daily); out.append(p)
+    return out
+
+def test_daily_move_measures_swing():
+    assert abs(S.daily_move(_closes(0.02)) - 0.02) < 0.002     # a stock that swings about 2% a day is measured as about 2%
+    assert S.daily_move([100.0] * 5) is None                      # not enough history
+
+def test_calm_stock_gets_tighter_stop_than_wild_coin():
+    calm = XT.plan("AAPL", 100, _closes(0.004)); wild = XT.plan("DOGE-USD", 100, _closes(0.03))
+    assert calm["risk"] < wild["risk"]
+    assert C.EXIT_PROFILES["stock"]["sl_min"] <= calm["risk"] <= C.EXIT_PROFILES["stock"]["sl_max"]
+    assert C.EXIT_PROFILES["crypto"]["sl_min"] <= wild["risk"] <= C.EXIT_PROFILES["crypto"]["sl_max"]
+    for p in (calm, wild):
+        assert p["sl"] < 100 < p["tp"]
+
+def test_stop_is_clamped_and_falls_back_without_history():
+    crazy = XT.plan("AAPL", 100, _closes(0.2)); assert crazy["risk"] == C.EXIT_PROFILES["stock"]["sl_max"]
+    flat = XT.plan("AAPL", 100, _closes(0.0001)); assert flat["risk"] == C.EXIT_PROFILES["stock"]["sl_min"]
+    none = XT.plan("AAPL", 100, [100.0] * 3); assert none["risk"] == C.STOP_LOSS      # no history: the old 8%
+
+def test_trade_types_get_different_levels():
+    c = _closes(0.01)
+    std, exp, con = (XT.plan("MSFT", 100, c, s) for s in ("standard", "explore", "conviction"))
+    assert exp["risk"] < std["risk"]                                  # daily no-coin-flip trade: tighter stop
+    assert exp["rr"] < std["rr"] < con["rr"]                          # nearer target for explore, further for proven reasons
+    assert XT.style_for(["explore"], 0.9) == "explore"
+    assert XT.style_for(["flow_in"], 0.7) == "conviction" and XT.style_for(["whale_in"], 0.1) == "conviction"
+    assert XT.style_for(["flow_in"], 0.5) == "standard"
+    assert XT.kind_of("BTC-USD") == "crypto" and XT.kind_of("NQ=F") == "future" and XT.kind_of("NEWCO") == "stock"
+
+def test_check_stop_target_time_and_breakeven():
+    st = run.new_state(); pl = XT.plan("AAPL", 100, _closes(0.01))
+    A.trader_buy(st, "AAPL", 100, 10000, "2026-12-16T15:00", [], pl)
+    p = st["positions"]["AAPL"]; risk = 100 - p["sl0"]
+    assert XT.check(p, 100.5, 1) is None
+    assert XT.check(p, p["sl"] - 0.01, 1) == "stop loss"
+    assert XT.check(p, p["tp"] + 0.01, 1) == "take profit"
+    assert XT.check(p, 100.5, C.MAX_HOLD_DAYS) == "time exit"
+    # up by 1x its risk: the stop climbs to break-even, so falling back to the entry sells at no loss instead of a stop-loss loss
+    assert XT.check(p, 100 + risk + 0.01, 2) is None and p["be"] and p["sl"] > 100
+    assert XT.check(p, 100.0, 3) == "breakeven stop"
+    # crypto never moves to break-even (it whips around too much)
+    c = XT.plan("ETH-USD", 100, _closes(0.02)); c["be"] = False
+    assert c["be_r"] is None
+    c2 = dict(c, entry=100.0); XT.check(c2, 100 + (100 - c["sl0"]) * 1.2, 1); assert not c2["be"]
+
+def test_old_trades_without_levels_use_legacy_rule():
+    p = {"entry": 100.0}
+    assert XT.check(p, 91, 1) == "stop loss" and XT.check(p, 117, 1) == "take profit" and XT.check(p, 100, 1) is None
+
+def test_every_new_buy_has_stop_and_target_and_sells_on_them():
+    C.LIVE_FLIP = False
+    st = run.step(run.new_state(), fake_fetch("up"), NOW, random.Random(3))
+    C.LIVE_FLIP = True
+    assert st["positions"], "expected the test universe to produce a buy"
+    for sym, p in st["positions"].items():
+        assert p["sl"] < p["entry"] < p["tp"] and p["kind"] and p["style"]
+    buys = [t for t in st["trades"] if t["side"] == "BUY"]
+    assert buys and all("sl" in t and "tp" in t for t in buys)
+    # crash one holding below its stop: next heartbeat sells it with the stop-loss reason and keeps score of it
+    sym = next(iter(st["positions"])); p = st["positions"][sym]; stop = p["sl"]; style = f"{p['kind']}|{p['style']}"
+    def crash(s, period):
+        h = fake_fetch("up")(s, period)
+        return h[:-1] + [(stop * 0.99, h[-1][1])] if s == sym and period != "max" else h
+    C.LIVE_FLIP = False
+    st = run.step(st, crash, NOW + dt.timedelta(minutes=5), random.Random(3))
+    C.LIVE_FLIP = True
+    sell = [t for t in st["trades"] if t["side"] == "SELL" and t["sym"] == sym]
+    assert sell and sell[-1]["why"] in ("stop loss", "breakeven stop")
+    assert st["lifetime"]["exits"][style]["n"] == 1
+
+def test_old_open_trade_gets_levels_added():
+    st = run.new_state()
+    st["positions"]["AAPL"] = {"qty": 10, "entry": 100.0, "last": 100.0, "opened": "2026-12-16T14:00", "days": 0, "feats": ["explore"]}
+    st["cash"] -= 1000
+    C.LIVE_FLIP = False
+    st = run.step(st, fake_fetch("up"), NOW, random.Random(3))
+    C.LIVE_FLIP = True
+    p = st["positions"].get("AAPL")
+    assert p is None or (p["sl"] < p["entry"] < p["tp"] and p["style"] == "explore")
+
+def test_tails_trades_follow_the_same_levels():
+    class Tails(random.Random):
+        def random(self): return 0.99
+    st = run.step(run.new_state(), fake_fetch("up"), NOW, Tails(1))
+    assert st["shadow"] and all("sl" in s and s["sl"] < s["entry"] < s["tp"] for s in st["shadow"])
+
+def test_chat_knows_the_stops():
+    from roman import chat
+    st = run.new_state(); A.trader_buy(st, "AAPL", 100, 1000, "t", [], XT.plan("AAPL", 100, _closes(0.01)))
+    assert "stop" in chat.rules_reply(st, "where are your stops?").lower()
+    assert "AAPL" in json_dumps(chat.context(st)["stops_and_targets"])
+
+import json as _json
+def json_dumps(x): return _json.dumps(x)
+
+def test_save_file_from_older_version_still_loads_and_scores_exits(tmp_path, monkeypatch):
+    st = run.new_state(); st["lifetime"].pop("exits")          # a save written before this update
+    p = {"kind": "stock", "style": "standard"}
+    run.record_close(st, "AAPL", 12.0, "t", p, "take profit"); run.record_close(st, "AAPL", -5.0, "t", p, "stop loss")
+    e = st["lifetime"]["exits"]["stock|standard"]
+    assert (e["n"], e["w"], e["tp"], e["stop"]) == (2, 1, 1, 1)
+    run.record_close(st, "AAPL", 1.0, "t")                      # callers that pass no levels still work

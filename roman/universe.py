@@ -1,9 +1,9 @@
 # subject -> (kind, suppliers/related companies, commodities/proxies)
 UNIVERSE = {
-    "AAPL": ("stock", ["TSM", "QCOM", "AVGO", "SWKS", "TXN", "GLW", "APH"], ["GLD", "JJN", "CPER"]),
+    "AAPL": ("stock", ["TSM", "QCOM", "AVGO", "SWKS", "TXN", "GLW", "APH"], ["GLD", "CPER"]),
     "NVDA": ("stock", ["TSM", "ASML", "MU", "AMAT"], ["CPER"]),
     "MSFT": ("stock", ["NVDA", "AMD", "INTC"], []),
-    "TSLA": ("stock", ["ALB", "PCRFY", "LIT"], ["JJN", "CPER"]),
+    "TSLA": ("stock", ["ALB", "LIT"], ["CPER"]),
     "XOM": ("stock", ["FRO", "STNG", "INSW", "SLB", "HAL"], ["USO"]),
     "CVX": ("stock", ["FRO", "STNG", "SLB", "HAL"], ["USO"]),
     "DJT": ("stock", ["TSLA"], []),
