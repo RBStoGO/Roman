@@ -1,19 +1,24 @@
 """Chatting with Roman (Telegram uses this). Chat can answer questions but can never place trades."""
+import re
 from . import agents as A
 
 SYSTEM = ("You are Roman, a paper-trading bot. Talk like a friendly Australian mate: short, simple sentences, no jargon. "
           "Only use the facts given in the data. If you don't know, say so. You cannot place trades on command and you never tell anyone to use real money. "
           "Be honest about losses.")
 
+def _has(q, *words):
+    """Whole-word match, so 'hi' is not found inside 'this' or 'everything', and 'own' not inside 'down'."""
+    return any(re.search(r"(?<![a-z'])" + re.escape(w) + r"(?![a-z'])", q) for w in words)
+
 def rules_reply(st, q):
     q = q.lower(); eq = A.equity(st); pos = list(st["positions"])
     if st["dead"]: return "Mate, I'm dead. The account hit zero and I can't come back."
-    if any(w in q for w in ("hello", "hi", "g'day", "gday")): return "G'day! Roman here. Ask me how I'm going."
-    if any(w in q for w in ("position", "holding", "own")): return "I'm holding " + ", ".join(pos) + "." if pos else "Nothing right now. Waiting for a good one."
-    if any(w in q for w in ("why", "last trade", "bought")):
+    if _has(q, "hello", "hi", "g'day", "gday"): return "G'day! Roman here. Ask me how I'm going."
+    if _has(q, "position", "positions", "holding", "holdings", "own"): return "I'm holding " + ", ".join(pos) + "." if pos else "Nothing right now. Waiting for a good one."
+    if _has(q, "why", "last trade", "bought"):
         buys = [x for x in st["log"] if "BUY" in x]
         return buys[-1][:600] if buys else "Haven't made a trade yet. Everything has to pass my team first."
-    if any(w in q for w in ("lesson", "learn")): return st.get("lessons") or "Still collecting examples. Ask me again in a few days."
+    if _has(q, "lesson", "lessons", "learn", "learned"): return st.get("lessons") or "Still collecting examples. Ask me again in a few days."
     return f"I've got ${eq:,.2f} left, {((eq / st['start'] - 1) * 100):+.1f}% since the start. {len(pos)} open trades."
 
 def lifetime_summary(st):
