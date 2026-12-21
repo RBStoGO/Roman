@@ -39,6 +39,13 @@
    "notes": "Office status dots (green working, red flashing not working), top bar no longer glitches on scroll, Office buttons respond to taps, tidier error log, smaller app cache.",
    "done": [],
    "declined": []
+  },
+  {
+   "version": "2026-12-20d",
+   "date": "2026-12-20",
+   "notes": "New trading office: six traders look at the same trade, talk, vote and share one memory.",
+   "done": [],
+   "declined": []
   }
  ]
 }

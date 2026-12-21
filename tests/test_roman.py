@@ -897,3 +897,13 @@ def test_repeating_errors_are_counted_even_when_they_alternate():
     for i in range(10):
         run.err(st, str(i), "price data", "A" if i % 2 else "B")
     assert [(e["m"], e["n"]) for e in st["errors"]] == [("B", 5), ("A", 5)]
+
+def test_trading_office_votes_learns_and_follows_the_best():
+    from roman import traders as T
+    st = run.new_state(); c = [100 + i for i in range(100)]
+    q = S.quant(c, [1e6] * 100)
+    m = T.meet(st, "AAPL", q, c)
+    assert len(m["lines"]) == len(T.TRADERS) and m["ok"]
+    for _ in range(12): T.score(st, {"Trend": True, "Dipper": False}, True)
+    m = T.meet(st, "AAPL", q, c)
+    assert next(l for l in m["lines"] if l[0] == "Dipper")[1] and m["votes"]["Dipper"] is False

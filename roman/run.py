@@ -1,7 +1,7 @@
 import json, os, random, datetime as dt
 from concurrent.futures import ThreadPoolExecutor
 from zoneinfo import ZoneInfo
-from . import config as C, exits as XT, agents as A, data as D, signals as S, learn as L, discovery as X, people as P, llm as LLM, chat as CH, telegram as TG
+from . import traders as T, config as C, exits as XT, agents as A, data as D, signals as S, learn as L, discovery as X, people as P, llm as LLM, chat as CH, telegram as TG
 from .ideas import add_idea
 from .universe import UNIVERSE, all_symbols
 
@@ -17,7 +17,7 @@ def new_state():
             "signals": {}, "quant": {}, "ideas": [], "ideas_date": None, "heavy_at": None, "people_extra": {}, "people_date": None,
             "lifetime": {"since": None, "closed": 0, "wins": 0, "pnl": 0.0, "by_sym": {}, "exits": {}}, "equity_daily": [], "day_start": {},
             "topic_watch": {}, "topics": [], "topics_date": None, "proposals": [], "proposals_date": None, "proposal_seq": 0,
-            "errors": [], "data_health": {}, "seen_release": None, "daily": {}, "exit_rules": {}}
+            "desk": {"record": {}, "talk": []}, "errors": [], "data_health": {}, "seen_release": None, "daily": {}, "exit_rules": {}}
 
 def load():
     """A missing file = first ever run (start fresh). A file that exists but can't be read is NEVER replaced
@@ -116,6 +116,7 @@ def manage_shadows(st, live, now):
         if XT.check(s, h[-1][0], (now - dt.datetime.fromisoformat(s["opened"])).days):
             net = r - 2 * C.FEE
             L.update(st, s["feats"], net > 0, "shadow", net)
+            T.score(st, s.get("votes"), net > 0)
         else:
             keep.append(s)
     st["shadow"] = keep
@@ -210,6 +211,7 @@ def step(st, fetch, now, rng, titles_fn=lambda s: [], holdings_fn=lambda e: {}, 
                 pnl = A.trader_sell(st, sym, price, ts, why)
                 L.update(st, feats, pnl > 0, "real", pnl / (p["qty"] * p["entry"]))
                 record_close(st, sym, pnl, ts, closed, why)
+                T.score(st, closed.get("votes"), pnl > 0)
                 notify(f"Sold {sym} ({why}) {'gain' if pnl > 0 else 'loss'} ${pnl:,.2f}")
     manage_shadows(st, live, now)
     if ask_fn:
@@ -273,6 +275,13 @@ def step(st, fetch, now, rng, titles_fn=lambda s: [], holdings_fn=lambda e: {}, 
             log(st, f"{ts} {sym} AI veto ({ai['confidence']:.0%}): {ai['reason']}")
             continue
         if ai and ai["action"] == "buy": f = f + ["ai_yes"]
+        meeting = T.meet(st, sym, q, [x for x, _ in hist])
+        if meeting and not meeting["ok"]:      # the office voted no: track it without money so the traders still learn
+            st["shadow"].append(XT.attach({"sym": sym, "entry": price, "opened": ts, "feats": f, "votes": meeting["votes"]},
+                                          XT.plan(sym, price, [x for x, _ in hist], XT.style_for(f, L.score(st, f)))))
+            T.post(st, ts, meeting, "passed (tracking it)")
+            log(st, f"{ts} {sym}: trading office voted no ({meeting['support']:.0%} support)")
+            continue
         learned = L.score(st, f)
         boss = A.boss_brief(sym, [r1, r2, c1], learned)
         inst = inst_fn(sym)
@@ -282,17 +291,20 @@ def step(st, fetch, now, rng, titles_fn=lambda s: [], holdings_fn=lambda e: {}, 
         pt = L.take_prob(learned)
         heads = (rng.random() < pt) if C.LIVE_FLIP else True
         if not heads:
-            st["shadow"].append(XT.attach({"sym": sym, "entry": price, "opened": ts, "feats": f},
+            st["shadow"].append(XT.attach({"sym": sym, "entry": price, "opened": ts, "feats": f, "votes": meeting["votes"] if meeting else {}},
                                           XT.plan(sym, price, [x for x, _ in hist], XT.style_for(f, learned))))
             log(st, f"{ts} weighted coin ({pt:.0%} heads) came up TAILS on {sym}: tracking it without money as a control trade. {boss['text']}")
             continue
         mm, mnote = memory_mult(st, sym)
         if mnote: boss["text"] += " | " + mnote
-        c2 = A.checker_risk(st, sym, price, boss["size_mult"] * vol_scale(q) * mm)
+        team = 0.5 + meeting["support"] / 2 if meeting else 1.0     # less agreement = smaller bet
+        c2 = A.checker_risk(st, sym, price, boss["size_mult"] * vol_scale(q) * mm * team)
         if not c2["ok"]:
             log(st, f"{ts} {sym} passed research but blocked: {c2['note']}"); continue
         pl = XT.plan(sym, price, [x for x, _ in hist], XT.style_for(f, learned))
         A.trader_buy(st, sym, price, c2["spend"], ts, f, pl)
+        if meeting:
+            st["positions"][sym]["votes"] = meeting["votes"]; T.post(st, ts, meeting, "BOUGHT")
         log(st, f"{ts} weighted coin ({pt:.0%} heads) HEADS: BUY {sym} @ {price:.2f} ({c2['note']}) | {XT.levels_text(pl)} :: {boss['text']}")
         notify(f"Bought {sym} at {price:.2f}. Stop {pl['sl']:.4g}, target {pl['tp']:.4g}")
     # one-trade-a-day rule: no buy yet today (New York day) by noon -> take the best available trade (small, no coin flip)
@@ -311,6 +323,9 @@ def step(st, fetch, now, rng, titles_fn=lambda s: [], holdings_fn=lambda e: {}, 
             f = L.feats(c["r1"], c["r2"], lead(c)) + ["explore"]
             pl = XT.plan(c["sym"], c["price"], [x for x, _ in live[c["sym"]]], "explore")
             A.trader_buy(st, c["sym"], c["price"], c2["spend"], ts, f, pl)
+            m = T.meet(st, c["sym"], c["q"], [x for x, _ in live[c["sym"]]])
+            if m:
+                st["positions"][c["sym"]]["votes"] = m["votes"]; T.post(st, ts, m, "BOUGHT (daily trade)")
             log(st, f"{ts} DAILY TRADE (no coin flip): BUY {c['sym']} @ {c['price']:.2f}, {'quarter' if calm < 1 else 'half'} size, best of {len(pool)} options (safety score {c['soft']}/5). {XT.levels_text(pl)}. {c['r1']['note']} | {c['r2']['note']}")
             notify(f"Bought {c['sym']} at {c['price']:.2f} (daily trade). Stop {pl['sl']:.4g}, target {pl['tp']:.4g}", important=True)
             done = True; break
