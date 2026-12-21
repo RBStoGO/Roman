@@ -14,6 +14,10 @@ header{position:sticky;top:0;z-index:20;display:flex;align-items:center;gap:14px
 .logo i{width:30px;height:30px;border-radius:9px;background:linear-gradient(135deg,#4c8dff,#8b5cf6);display:grid;place-items:center;font-style:normal;letter-spacing:0;box-shadow:0 0 18px #4c8dff55}
 .chip{display:inline-flex;align-items:center;gap:7px;padding:5px 11px;border-radius:999px;background:var(--panel);border:1px solid var(--line);font-size:12px;white-space:nowrap}
 .dot{width:8px;height:8px;border-radius:50%;background:var(--mut)}.dot.on{background:var(--up);animation:pulse 1.6s infinite}.dot.bad{background:var(--dn)}
+.dot{display:inline-block;flex:none}
+.dot.ok{background:var(--up)}.dot.off{background:var(--dn);animation:blink 1s ease-in-out infinite}
+@keyframes blink{0%,100%{opacity:1;box-shadow:0 0 8px 2px #ff547099}50%{opacity:.2;box-shadow:none}}
+#ofcState{display:inline-flex;align-items:center;gap:6px;white-space:nowrap}.card h2:has(#ofcState){flex-wrap:wrap}.ofr .st1{display:inline-flex;align-items:center;gap:6px}
 @keyframes pulse{0%{box-shadow:0 0 0 0 #26d07c88}70%{box-shadow:0 0 0 8px #26d07c00}100%{box-shadow:0 0 0 0 #26d07c00}}
 .sp{flex:1}
 button,.btn{font:inherit;color:var(--text);background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:6px 12px;cursor:pointer;transition:.18s}
@@ -53,8 +57,8 @@ input{background:var(--bg);border:1px solid var(--line);border-radius:10px;color
 #settings .box{background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:20px;width:min(480px,92vw);display:grid;gap:10px}
 #settings label{font-size:12px;color:var(--mut)}
 .foot{color:var(--mut);font-size:12px;text-align:center;margin-top:22px}
-header{transition:padding .3s,gap .3s}.logo i{transition:.3s}
-header .hx{transition:max-width .3s,opacity .25s,padding .3s,margin .3s,border-width .3s;max-width:340px;overflow:hidden}
+html,body{overflow-anchor:none}
+header .hx{transition:opacity .2s;max-width:340px;overflow:hidden}
 header.compact{padding:5px 14px;gap:8px}header.compact .hx{max-width:0;opacity:0;padding-left:0;padding-right:0;margin:0;border-width:0;pointer-events:none}
 header.compact .logo i{width:22px;height:22px;font-size:12px}
 .strip{display:flex;gap:12px;overflow-x:auto;scroll-snap-type:x mandatory;padding:2px 2px 12px;margin-bottom:6px;-webkit-overflow-scrolling:touch;scrollbar-width:thin}
@@ -103,7 +107,7 @@ tr.row:hover,tr.row.sel{background:rgba(110,168,255,.1)}
 .req .st.done{background:#12503a}.req .st.approved{background:#1f3f80}.req .st.denied,.req .st.declined{background:#5b2a36}
 .req .acts{display:flex;gap:8px;margin-top:6px}.req .acts button{padding:7px 16px;font-weight:600}.req .ok{background:linear-gradient(135deg,#17a56a,#2fe08a);color:#04140c;border:0}.req .no{background:linear-gradient(135deg,#d6405e,#ff5d7a);color:#1a0509;border:0}
 .ofcwrap{overflow-x:auto;-webkit-overflow-scrolling:touch;border-radius:10px;border:1px solid var(--line)}#cOffice{min-width:580px;height:auto;touch-action:pan-x pan-y}
-.ofr{display:flex;gap:10px;align-items:flex-start;padding:7px 0;border-bottom:1px solid var(--line);font-size:12.5px}.ofr:last-child{border:0}.ofr i{width:10px;height:10px;border-radius:50%;flex:none;margin-top:4px}
+.ofr{display:flex;gap:10px;align-items:flex-start;padding:7px 0;border-bottom:1px solid var(--line);font-size:12.5px}.ofr:last-child{border:0}.ofr i{width:4px;align-self:stretch;border-radius:4px;flex:none}
 .ofq{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}.ofq button{padding:3px 9px;font-size:12px}
 </style></head><body>
 <header>
@@ -361,9 +365,9 @@ const SYS="You are Roman, a paper-trading bot. Talk like a friendly Australian m
 function say(who,t,speak){const d=document.createElement("div");const b=document.createElement("b");b.textContent=who+": ";d.appendChild(b);d.appendChild(document.createTextNode(t));$("chat").appendChild(d);$("chat").scrollTop=1e9;if(speak&&who==="Roman")speakIt(t)}
 function reply(q){q=q.toLowerCase();if(!S)return"Give me a sec, still loading.";const eq=eqOf(),pos=Object.keys(S.positions);if(S.dead)return"Mate, I'm dead. The account hit zero and I can't come back.";
   if(/how.*(doing|going)|status|balance|money|life/.test(q))return`I've got ${money(eq)} left, that's ${((eq/S.start-1)*100).toFixed(1)}% vs where I started. ${pos.length} open trades.`;
-  if(/position|holding|own/.test(q))return pos.length?"I'm holding "+pos.join(", ")+".":"Nothing right now. Waiting for a good one.";
+  if(/\b(positions?|holdings?|holding|own)\b/.test(q))return pos.length?"I'm holding "+pos.join(", ")+".":"Nothing right now. Waiting for a good one.";
   if(/why|last trade|bought/.test(q)){const l=S.log.filter(x=>x.includes("BUY")).pop();return l||"Haven't made a trade yet. Everything's got to pass my team first."}
-  if(/lesson|learn/.test(q))return S.lessons||"Still collecting examples.";if(/hello|hi|g'?day/.test(q))return"G'day! Roman here. Ask me how I'm going.";return"Try asking how I'm going, what I'm holding, or why I bought something."}
+  if(/lesson|learn/.test(q))return S.lessons||"Still collecting examples.";if(/\b(hello|hi|g'?day)\b/.test(q))return"G'day! Roman here. Ask me how I'm going.";return"Try asking how I'm going, what I'm holding, or why I bought something."}
 function ctx(){return JSON.stringify({alive:!S.dead,equity:Math.round(eqOf()*100)/100,start:S.start,positions:Object.fromEntries(Object.entries(S.positions).map(([k,p])=>[k,+(p.last/p.entry-1).toFixed(4)])),last_trades:S.trades.slice(-5),market:(S.climate||{}).note,lessons:(S.lessons||"").slice(0,500),team_notes:S.log.slice(-3)})}
 async function gemModel(){let m=sessionStorage.getItem("gm");if(m)return m;const r=await fetch(`https://generativelanguage.googleapis.com/v1beta/models?key=${localStorage.getItem("gk")}&pageSize=200`);const j=await r.json();const ok=(j.models||[]).filter(x=>(x.supportedGenerationMethods||[]).includes("generateContent")&&/flash/.test(x.name)&&!/image|tts|live|audio|embedding/.test(x.name)).map(x=>x.name.split("/")[1]).sort((a,b)=>(/lite/.test(b)-/lite/.test(a))||a.localeCompare(b));m=ok[0]||"gemini-flash-lite-latest";sessionStorage.setItem("gm",m);return m}
 async function llmAsk(q){if(!S)return null;const body=ctx()+"\n\nThey said: "+q,gk=localStorage.getItem("gk"),qk=localStorage.getItem("qk");
@@ -377,7 +381,10 @@ let rec=null;$("call").onclick=()=>{const SR=window.SpeechRecognition||window.we
   rec=new SR();rec.lang="en-AU";rec.continuous=true;rec.onresult=e=>send(e.results[e.results.length-1][0].transcript,true);rec.onend=()=>{if(rec)rec.start()};rec.start();$("call").textContent="Hang up";speakIt("G'day, Roman here. What do you want to know?")};
 // ---------- header shrinks when you scroll ----------
 const HDR=document.querySelector("header");let compact=false;
-addEventListener("scroll",()=>{const y=window.scrollY||document.documentElement.scrollTop;if(!compact&&y>70){compact=true;HDR.classList.add("compact")}else if(compact&&y<20){compact=false;HDR.classList.remove("compact")}},{passive:true});
+// The space the header gives up is handed back as a margin, so the page never changes height and the bar can't bounce.
+function setCompact(on){compact=on;HDR.style.marginBottom="";HDR.classList.remove("compact");if(!on)return;const full=HDR.offsetHeight;HDR.classList.add("compact");HDR.style.marginBottom=Math.max(0,full-HDR.offsetHeight)+"px"}
+addEventListener("scroll",()=>{const y=window.scrollY||document.documentElement.scrollTop;if(!compact&&y>70)setCompact(true);else if(compact&&y<20)setCompact(false)},{passive:true});
+addEventListener("resize",()=>{if(compact)setCompact(true)});
 // ---------- soft background music (made live in your browser, no files, no copyright) ----------
 let MU=null,musicOn=localStorage.getItem("mus")==="1";
 function musicStart(){try{unlockAudio();
@@ -607,18 +614,19 @@ function ofcStop(){OFC.on=false}
 document.addEventListener("visibilitychange",()=>{if(!document.hidden&&TAB==="office"&&!OFC.on)ofcStart()});
 // ---- the text next to the picture
 const ACTL={walk:"walking",read:"reading",type:"working at the desk",coin:"flipping the coin",think:"thinking",sleep:"asleep"};
+function setHTML(el,h){if(el._h===h)return false;el._h=h;el.innerHTML=h;return true}
 function ofcPanel(){if(!S||!$("ofcRows"))return;const mode=ofcMode(),C=OFC.cases[OFC.idx];
-  $("ofcState").innerHTML=mode==="dead"?'<span class="dot bad"></span>Roman is dead':mode==="sleep"?'<span class="dot bad"></span>asleep (heartbeat late)':'<span class="dot on"></span>working';
-  $("ofcSpd").innerHTML=[1,2,4].map(v=>`<button class="${OFC.speed===v?"on":""}" data-v="${v}">${v}\u00d7</button>`).join("");$("ofcSpd").querySelectorAll("button").forEach(b=>b.onclick=()=>{OFC.speed=+b.dataset.v;localStorage.setItem("ofcSpd",OFC.speed);ofcPanel()});
-  $("ofcRows").innerHTML=KEYS.map(k=>{const a=ACT[k],s=OFC.tl&&mode==="live"?ofcPos(k,OFC.u):{a:"sleep"};const act=mode==="live"?(ACTL[s.a]||"working"):"not moving";
-    return`<div class="ofr"><i style="background:${a.col}"></i><div><b>${esc(a.role)}</b><div class="mut">${esc(act)}${OFC.say[k]?": ":""}<span style="color:var(--text)">${esc(OFC.say[k]||"")}</span></div></div></div>`}).join("");
+  setHTML($("ofcState"),mode==="live"?'<span class="dot ok"></span>working':'<span class="dot off"></span>'+(mode==="dead"?"not working: Roman is dead":"not working: heartbeat late"));
+  if(setHTML($("ofcSpd"),[1,2,4].map(v=>`<button class="${OFC.speed===v?"on":""}" data-v="${v}">${v}\u00d7</button>`).join("")))$("ofcSpd").querySelectorAll("button").forEach(b=>b.onclick=()=>{OFC.speed=+b.dataset.v;localStorage.setItem("ofcSpd",OFC.speed);ofcPanel()});
+  setHTML($("ofcRows"),KEYS.map(k=>{const a=ACT[k],s=OFC.tl&&mode==="live"?ofcPos(k,OFC.u):{a:"sleep"};const act=mode==="live"?(ACTL[s.a]||"working"):"not moving";
+    return`<div class="ofr"><i style="background:${a.col}"></i><div><b>${esc(a.role)}</b><div class="mut"><span class="st1"><span class="dot ${mode==="live"?"ok":"off"}"></span>${esc(act)}</span>${OFC.say[k]?": ":""}<span style="color:var(--text)">${esc(OFC.say[k]||"")}</span></div></div></div>`}).join(""));
   if(C){const mk=v=>v===true?'<span class="up">\u2714</span>':v===false?'<span class="dn">\u2718</span>':'<span class="mut">?</span>',stamped=k=>{const s=OFC.tl&&OFC.tl.ST.find(x=>x.k===k);return s&&OFC.u>=s.t};
-    $("ofcCase").innerHTML=`<div style="font-size:16px;font-weight:650">${esc(C.sym)} <span class="badge ${C.d.k==="skip"?"":"b-trade"}" style="${C.d.k==="skip"?"background:#5b2a36":""}">${stamped("boss")||mode!=="live"?esc(C.d.t):"UNDER REVIEW"}</span></div>
+    if(setHTML($("ofcCase"),`<div style="font-size:16px;font-weight:650">${esc(C.sym)} <span class="badge ${C.d.k==="skip"?"":"b-trade"}" style="${C.d.k==="skip"?"background:#5b2a36":""}">${stamped("boss")||mode!=="live"?esc(C.d.t):"UNDER REVIEW"}</span></div>
      <div class="mut" style="margin:6px 0">${["r1","r2","c1","c2"].map(k=>`${mk(C.m[k])} ${ACT[k].n}`).join(" &nbsp; ")}</div>`+
      ["r1","r2","c1","c2"].map(k=>`<div style="font-size:12px;margin-top:4px"><b style="color:${ACT[k].col}">${ACT[k].n}</b> ${esc(C.say[k].l.replace(C.sym+": ",""))}</div>`).join("")+
-     `<div class="mut" style="font-size:11.5px;margin-top:8px">Files waiting in the queue (tap one to watch it):</div><div class="ofq">${OFC.cases.map((q,i)=>`<button class="${i===OFC.idx?"on":""}" data-i="${i}">${esc(q.sym)}</button>`).join("")}</div>`;
+     `<div class="mut" style="font-size:11.5px;margin-top:8px">Files waiting in the queue (tap one to watch it):</div><div class="ofq">${OFC.cases.map((q,i)=>`<button class="${i===OFC.idx?"on":""}" data-i="${i}">${esc(q.sym)}</button>`).join("")}</div>`))
     $("ofcCase").querySelectorAll(".ofq button").forEach(b=>b.onclick=()=>{ofcLoad(+b.dataset.i);ofcPanel();if(!OFC.on)ofcDraw()})}
-  else $("ofcCase").innerHTML='<span class="mut">No files yet. Once Roman has scanned the market, the team starts passing files around.</span>';
+  else setHTML($("ofcCase"),'<span class="mut">No files yet. Once Roman has scanned the market, the team starts passing files around.</span>');
   const note=(S.daily||{}).note;$("ofcLog").textContent=(note?"TODAY: "+note+"\n\n":"")+(S.log||[]).slice(-6).reverse().map(x=>cut(x,170)).join("\n\n")}
 // ---------- start ----------
 if("serviceWorker" in navigator)navigator.serviceWorker.register("sw.js");

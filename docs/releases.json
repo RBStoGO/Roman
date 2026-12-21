@@ -32,6 +32,13 @@
    "notes": "Every trade now gets a stop loss and take profit (sized to each stock's own daily swings, different for stocks, crypto and futures). They show as lines on the charts, in the positions table and on a new 'Stops and targets' card. Also new: an Office tab where the team (researchers, checkers, boss, trader) walk around passing files, driven by the real data.",
    "done": [],
    "declined": []
+  },
+  {
+   "version": "2026-12-20c",
+   "date": "2026-12-20",
+   "notes": "Office status dots (green working, red flashing not working), top bar no longer glitches on scroll, Office buttons respond to taps, tidier error log, smaller app cache.",
+   "done": [],
+   "declined": []
   }
  ]
 }

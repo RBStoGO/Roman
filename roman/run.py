@@ -74,8 +74,9 @@ def err(st, ts, where, msg):
     """Error log shown on the dashboard. The same problem repeating is counted instead of filling the list."""
     msg = str(msg)[:200]
     e = st["errors"]
-    if e and e[-1]["w"] == where and e[-1]["m"] == msg:
-        e[-1]["n"] += 1; e[-1]["t"] = ts
+    old = next((x for x in e if x["w"] == where and x["m"] == msg), None)
+    if old:
+        e.remove(old); old["n"] += 1; old["t"] = ts; e.append(old)
     else:
         e.append({"t": ts, "w": where, "m": msg, "n": 1})
     st["errors"] = e[-60:]

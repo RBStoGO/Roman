@@ -891,3 +891,9 @@ def test_save_file_from_older_version_still_loads_and_scores_exits(tmp_path, mon
     e = st["lifetime"]["exits"]["stock|standard"]
     assert (e["n"], e["w"], e["tp"], e["stop"]) == (2, 1, 1, 1)
     run.record_close(st, "AAPL", 1.0, "t")                      # callers that pass no levels still work
+
+def test_repeating_errors_are_counted_even_when_they_alternate():
+    st = {"errors": []}
+    for i in range(10):
+        run.err(st, str(i), "price data", "A" if i % 2 else "B")
+    assert [(e["m"], e["n"]) for e in st["errors"]] == [("B", 5), ("A", 5)]
