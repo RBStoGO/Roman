@@ -46,6 +46,13 @@
    "notes": "New trading office: six traders look at the same trade, talk, vote and share one memory.",
    "done": [],
    "declined": []
+  },
+  {
+   "version": "2026-12-21-filings",
+   "date": "2026-12-21",
+   "notes": "New Filings tab (reads SEC reports), office zoomed out with bigger speech bubbles. Buys now record filing warnings, with a scoreboard and alerts for new serious warnings.",
+   "done": [],
+   "declined": []
   }
  ]
 }

@@ -380,6 +380,9 @@ def main():
     if not tok: print("TELEGRAM: no bot token found (secret TELEGRAM_BOT_TOKEN missing or not passed in roman.yml)")
     if tok:
         TG.poll(st, tok, os.environ.get("TELEGRAM_CHAT_ID", ""), lambda q: CH.chat_reply(st, LLM.ask, now, q))
+    from . import filings as F
+    F.update(st, all_symbols(), now)
+    F.record_and_alert(st, now, notify)
     st["brain_status"] = LLM.status(st)
     st["data_health"] = dict(D.STATS)
     check_release(st)

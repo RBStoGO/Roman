@@ -106,7 +106,7 @@ tr.row:hover,tr.row.sel{background:rgba(110,168,255,.1)}
 .req{padding:10px 0;border-bottom:1px solid #172233}.req .st{display:inline-block;margin:4px 0;font-size:12px;padding:2px 9px;border-radius:999px;background:#1a2538}
 .req .st.done{background:#12503a}.req .st.approved{background:#1f3f80}.req .st.denied,.req .st.declined{background:#5b2a36}
 .req .acts{display:flex;gap:8px;margin-top:6px}.req .acts button{padding:7px 16px;font-weight:600}.req .ok{background:linear-gradient(135deg,#17a56a,#2fe08a);color:#04140c;border:0}.req .no{background:linear-gradient(135deg,#d6405e,#ff5d7a);color:#1a0509;border:0}
-.ofcwrap{overflow-x:auto;-webkit-overflow-scrolling:touch;border-radius:10px;border:1px solid var(--line)}#cOffice{min-width:580px;height:auto;touch-action:pan-x pan-y}
+.ofcwrap{overflow-x:auto;-webkit-overflow-scrolling:touch;border-radius:10px;border:1px solid var(--line)}#cOffice{min-width:440px;height:auto;touch-action:pan-x pan-y}
 .ofr{display:flex;gap:10px;align-items:flex-start;padding:7px 0;border-bottom:1px solid var(--line);font-size:12.5px}.ofr:last-child{border:0}.ofr i{width:4px;align-self:stretch;border-radius:4px;flex:none}
 .ofq{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}.ofq button{padding:3px 9px;font-size:12px}
 </style></head><body>
@@ -125,6 +125,7 @@ tr.row:hover,tr.row.sel{background:rgba(110,168,255,.1)}
 <button data-t="market"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg><span>Market</span></button>
 <button data-t="roman"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l2.2 5.6L20 10l-4.4 3.8L17 20l-5-3.1L7 20l1.4-6.2L4 10l5.8-1.4z"/></svg><span>Roman</span></button>
 <button data-t="office"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 21V5l8-2v18M12 9h8v12M4 21h16M8 8h1M8 12h1M8 16h1M15 13h1M15 17h1"/></svg><span>Office</span></button>
+<button data-t="filings"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M6 3h9l4 4v14H6zM9 11h7M9 15h7"/></svg><span>Filings</span></button>
 <button data-t="music"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18V5l11-2v13M9 18a3 3 0 11-6 0 3 3 0 016 0zm11-2a3 3 0 11-6 0 3 3 0 016 0z"/></svg><span>Music</span></button>
 <button data-t="chat"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a8 8 0 01-11.6 7.1L4 20l1-4.6A8 8 0 1121 12z"/></svg><span>Chat</span></button></nav>
 <main>
@@ -156,6 +157,7 @@ tr.row:hover,tr.row.sel{background:rgba(110,168,255,.1)}
       <div class="row2"><input id="msg" placeholder="Ask Roman anything..."><button id="send">Send</button><button id="call">Voice</button></div><div class="mut" style="font-size:11px;margin-top:6px" id="brain"></div></section>
     <section data-tab="roman" class="card full" style="animation-delay:.42s"><h2>Team notes and lessons</h2><div class="log" id="log"></div></section>
     <section data-tab="roman" class="card full" style="animation-delay:.44s"><h2>Error log <span class="mut" style="text-transform:none;letter-spacing:0">what went wrong and how Roman handled it</span></h2><div class="log" id="errs"></div><div class="mut" id="dh" style="font-size:11.5px;margin-top:8px"></div></section>
+    <section data-tab="filings" class="card full"><h2>Company filings <span class="mut" style="text-transform:none;letter-spacing:0">from SEC.gov · not advice · Roman does not trade on this</span></h2><div id="filings"></div></section>
     <section data-tab="music" class="card full" style="animation-delay:.05s"><h2>Your music <span class="mut" style="text-transform:none;letter-spacing:0">stays on this device, nothing is uploaded</span></h2>
       <div class="np"><div id="npTitle" class="npt">Nothing playing</div><div class="mut" id="npSub">Add songs to start</div>
         <input type="range" id="npSeek" min="0" max="1000" value="0"><div class="npt2 mut num"><span id="npCur">0:00</span><span id="npDur">0:00</span></div>
@@ -351,7 +353,7 @@ function renderText(){const ex=S.experiment||{},row=(n,e)=>e?`${n}: ${e.n} trade
   $("log").textContent=(S.lessons?"LESSONS ROMAN WROTE FOR HIMSELF:\n"+S.lessons+"\n\n----\n\n":"")+S.log.slice().reverse().slice(0,25).join("\n\n");
   const bs=S.brain_status;$("brain").textContent=bs&&bs.providers.length?"Roman's AI: "+bs.providers.join(", ")+" (calls today: "+Object.entries(bs.used_today).map(([k,v])=>k+" "+v).join(", ")+")":"Roman's AI: not connected yet (he runs on rules)"}
 function render(){if(!S)return;if(!sel){sel=Object.keys(S.positions)[0]||watchSyms()[0]||"AAPL";renderTfs()}
-  renderKPIs();renderDaily();renderStrip();renderWatch();renderTape();renderQuant();renderPos();renderHeat();renderIdeas();renderProps();renderErrors();renderExits();renderMetrics();try{teamPanel()}catch(e){}try{ofcData()}catch(e){console.error("office",e)}renderText();
+  renderKPIs();renderDaily();renderStrip();renderWatch();renderTape();renderQuant();renderPos();renderHeat();renderFilings();renderIdeas();renderProps();renderErrors();renderExits();renderMetrics();try{teamPanel()}catch(e){}try{ofcData()}catch(e){console.error("office",e)}renderText();
   drawEq(eqChart._first===undefined);eqChart._first=1;renderMemory();
   drawMain(mainChart._first===undefined);mainChart._first=1;tick();
   if(lastTrades!==null&&S.trades.length>lastTrades){const t=S.trades[S.trades.length-1];hapticBurst(t.side==="BUY"?2:3);beep(t.side==="BUY"?[[660,.12],[880,.18]]:t.pnl>0?[[880,.12],[1175,.2]]:[[330,.2],[247,.25]])}
@@ -471,9 +473,18 @@ async function decide(p,dec){if(PENDING.has(p.id)||LOCALDEC[p.id])return;const u
   finally{PENDING.delete(p.id);renderProps()}}
 function renderErrors(){const e=(S.errors||[]).slice().reverse();$("errs").textContent=e.length?e.slice(0,40).map(x=>`${x.t.slice(5,16).replace("T"," ")} · ${x.w} · ${x.m}${x.n>1?"  (x"+x.n+")":""}`).join("\n"):"No errors. All good.";
   const d=S.data_health||{},tot=Object.values(d).reduce((a,b)=>a+b,0);$("dh").textContent=tot?`Price sources used since the last restart: main ${d.yfinance||0}, backup Yahoo ${d.yahoo_direct||0}, backup Stooq ${d.stooq||0}, all failed ${d.failed||0}`:""}
+function renderFilings(){const F=Object.entries(S.filings||{}),big=v=>{const a=Math.abs(v);return a>=1e9?(v/1e9).toFixed(1)+"B":a>=1e6?(v/1e6).toFixed(1)+"M":(+v).toFixed(2)},
+  link=(u,t)=>`<a href="${esc(u)}" target="_blank" rel="noopener" style="color:inherit;text-decoration:underline">${esc(t)}</a>`,box=$("filings"),open=[...box.querySelectorAll("details[open]")].map(d=>d.dataset.s);
+  const open_={},tally=[[0,0,0],[0,0,0]];(S.trades||[]).forEach(t=>{if(t.side==="BUY"){if(t.filing_warnings)open_[t.sym]=t.filing_warnings.length?0:1}else if(t.sym in open_){const g=tally[open_[t.sym]];g[0]++;g[1]+=t.pnl>0;g[2]+=t.pnl;delete open_[t.sym]}});
+  const score=["With warnings","Without warnings"].map((n,i)=>`${n}: ${tally[i][0]} closed trades, ${tally[i][1]} won, $${tally[i][2].toFixed(2)}`).join("<br>");
+  box.innerHTML='<div class="mut" style="margin-bottom:8px">'+score+'</div>'+(F.length?F.sort().map(([s,c])=>`<details data-s="${esc(s)}" ${open.includes(s)?"open":""} style="padding:8px 0;border-bottom:1px solid var(--line)"><summary><b>${esc(s)}</b> ${esc(c.name||"")} ${(c.flags||[]).some(f=>f.new)?'<span class="dn">● new fine print</span>':""}</summary>
+  ${c.problem?`<div class="dn">Could not read: ${esc(c.problem)}</div>`:""}
+  ${(c.facts||[]).map(f=>`<div class="num">${esc(f.label)}: ${big(f.before)} → <b>${big(f.now)}</b> ${f.chg==null?"":`<span class="${f.chg>=0?"up":"dn"}">${(f.chg*100).toFixed(1)}%</span>`} <span class="mut">(${esc(f.was)} to ${esc(f.end)})</span></div>`).join("")}
+  ${(c.flags||[]).map(f=>`<div style="margin-top:6px">${f.new?'<b class="dn">NEW</b> ':""}${link(f.url,f.word)}: <span class="mut">${esc(f.text)}</span></div>`).join("")}
+  <div style="margin-top:6px">Reports: ${(c.news||[]).map(x=>link(x.url,x.form+" "+x.date)).join(" · ")}</div><div>Insider forms: ${(c.insiders||[]).map(x=>link(x.url,x.date)).join(" · ")}</div></details>`).join(""):'<span class="mut">Roman reads one company each check. The first ones show up soon.</span>')}
 // ---------- tabs ----------
 let TAB=localStorage.getItem("tab")||"home";
-function setTab(t,user){if(!["home","market","office","roman","music","chat"].includes(t))t="home";TAB=t;localStorage.setItem("tab",t);
+function setTab(t,user){if(!["home","market","office","roman","filings","music","chat"].includes(t))t="home";TAB=t;localStorage.setItem("tab",t);
   document.querySelectorAll("[data-tab]").forEach(e=>e.classList.toggle("on",e.dataset.tab===t));document.querySelectorAll("#nav button").forEach(b=>b.classList.toggle("on",b.dataset.t===t));
   if(t==="office"){ofcStart();requestAnimationFrame(()=>{try{ofcData()}catch(e){}})}else ofcStop();
   if(user){scrollTo({top:0,behavior:"smooth"});haptic(10)}
@@ -552,8 +563,8 @@ function ofcPerson(c,k,s,mode){const A=ACT[k],ph=s.walk?Math.sin(OFC.tm*10):0,bo
   if(sl){c.fillStyle="#9fb3c8";c.font="bold 9px system-ui";c.fillText("z",8,-40-bob);c.font="bold 7px system-ui";c.fillText("z",13,-47)}
   c.restore()}
 function ofcTag(c,k,s){const A=ACT[k];c.save();c.font="bold 8.5px system-ui";const w=c.measureText(A.n).width+8,x=s.x-w/2,y=s.y-52;c.fillStyle=A.col+"dd";rr(c,x,y,w,11,5);c.fill();c.fillStyle="#08110d";c.textAlign="center";c.fillText(A.n,s.x,y+8.6);c.restore()}
-function ofcBubble(c,k,s){if(!s.say||!s.say.b)return;c.save();c.font="9px system-ui";const t=s.say.b,w=Math.min(190,c.measureText(t).width+12),x=Math.max(4,Math.min(OFC.W-w-4,s.x-w/2)),y=s.y-72;
-  c.fillStyle="#f4f7fb";rr(c,x,y,w,15,6);c.fill();c.beginPath();c.moveTo(s.x-3,y+15);c.lineTo(s.x+3,y+15);c.lineTo(s.x,y+20);c.fill();c.fillStyle="#0c121c";c.textAlign="left";c.fillText(t,x+6,y+10.5);c.restore()}
+function ofcBubble(c,k,s){if(!s.say||!s.say.b)return;c.save();c.font="600 12px system-ui";const t=s.say.b,w=Math.min(OFC.W-8,c.measureText(t).width+14),x=Math.max(4,Math.min(OFC.W-w-4,s.x-w/2)),y=s.y-76;
+  c.fillStyle="#f4f7fb";rr(c,x,y,w,19,7);c.fill();c.beginPath();c.moveTo(s.x-3,y+19);c.lineTo(s.x+3,y+19);c.lineTo(s.x,y+24);c.fill();c.fillStyle="#0c121c";c.textAlign="left";c.fillText(t,x+7,y+13.5,w-14);c.restore()}
 function ofcFolder(c,x,y,sym,u,tk,dec){c.save();c.translate(x,y);
   if(tk){c.fillStyle="#fff";c.fillRect(-7,-5,14,9);c.fillStyle=dec.k==="skip"?BAD_C:OK_C;c.font="bold 6px system-ui";c.textAlign="center";c.fillText(dec.k==="buy"?"BUY":dec.k==="hold"?"HOLD":"OK",0,2);c.restore();return}
   c.fillStyle="#e8c46a";c.fillRect(-8,-6,16,11);c.fillStyle="#cfa94a";c.fillRect(-8,-8,7,3);
