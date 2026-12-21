@@ -109,6 +109,8 @@ tr.row:hover,tr.row.sel{background:rgba(110,168,255,.1)}
 .ofcwrap{overflow-x:auto;-webkit-overflow-scrolling:touch;border-radius:10px;border:1px solid var(--line)}#cOffice{min-width:440px;height:auto;touch-action:pan-x pan-y}
 .ofr{display:flex;gap:10px;align-items:flex-start;padding:7px 0;border-bottom:1px solid var(--line);font-size:12.5px}.ofr:last-child{border:0}.ofr i{width:4px;align-self:stretch;border-radius:4px;flex:none}
 .ofq{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}.ofq button{padding:3px 9px;font-size:12px}
+.card>h2{cursor:pointer}.card>h2::after{content:"\2212";margin-left:8px;font-size:16px}.card>h2:has(.tfs)::after{margin-left:4px}
+.card.fold>h2{margin:0}.card.fold>h2::after{content:"+"}.card.fold>:not(h2){display:none!important}
 </style></head><body>
 <header>
   <div class="logo"><i>R</i><span>ROMAN</span></div>
@@ -484,6 +486,14 @@ function renderFilings(){const F=Object.entries(S.filings||{}),big=v=>{const a=M
   ${(c.facts||[]).map(f=>`<div class="num">${esc(f.label)}: ${big(f.before)} → <b>${big(f.now)}</b> ${f.chg==null?"":`<span class="${f.chg>=0?"up":"dn"}">${(f.chg*100).toFixed(1)}%</span>`} <span class="mut">(${esc(f.was)} to ${esc(f.end)})</span></div>`).join("")}
   ${(c.flags||[]).map(f=>`<div style="margin-top:6px">${f.new?'<b class="dn">NEW</b> ':""}${link(f.url,f.word)}: <span class="mut">${esc(f.text)}</span></div>`).join("")}
   <div style="margin-top:6px">Reports: ${(c.news||[]).map(x=>link(x.url,x.form+" "+x.date)).join(" · ")}</div><div>Insider forms: ${(c.insiders||[]).map(x=>link(x.url,x.date)).join(" · ")}</div></details>`).join(""):'<span class="mut">Roman reads one company each check. The first ones show up soon.</span>')}
+// ---------- folding cards: tap a title to open or close it (remembered on this device) ----------
+const FOLD_FIRST=["Portfolio analytics","Roman's memory","What Roman learned","Team notes","Error log","Watchlist"];
+let FOLDS={};try{FOLDS=JSON.parse(localStorage.getItem("folds"))||{}}catch(e){}
+document.querySelectorAll(".card>h2").forEach(h=>{const k=h.childNodes[0].textContent.trim();
+  h.parentElement.classList.toggle("fold",FOLDS[k]??FOLD_FIRST.some(n=>k.startsWith(n)));
+  h.addEventListener("click",e=>{if(e.target.closest("button,input,a,select"))return;
+    FOLDS[k]=h.parentElement.classList.toggle("fold");try{localStorage.setItem("folds",JSON.stringify(FOLDS))}catch(x){}
+    if(!FOLDS[k])requestAnimationFrame(()=>{try{mainChart.draw();eqChart.draw()}catch(x){}})})});
 // ---------- tabs ----------
 let TAB=localStorage.getItem("tab")||"home";
 function setTab(t,user){if(!["home","market","office","roman","filings","music","chat"].includes(t))t="home";TAB=t;localStorage.setItem("tab",t);

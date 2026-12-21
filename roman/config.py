@@ -14,6 +14,7 @@ TAKE_PROFIT = 0.16
 MAX_HOLD_DAYS = 20
 MAX_POSITIONS = 8
 FEE = 0.001              # 0.1% pretend trading cost
+COOLDOWN_DAYS = 3        # after a stop loss, leave that stock alone this many days (no revenge buying)
 BACKTEST_FLIPS = 2       # past-trade coin-flip trials that must ALL win
 LIVE_FLIP = True         # coin flip before every real (paper) trade
 MIN_PAST_TRADES = 30

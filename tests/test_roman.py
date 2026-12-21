@@ -907,3 +907,20 @@ def test_trading_office_votes_learns_and_follows_the_best():
     for _ in range(12): T.score(st, {"Trend": True, "Dipper": False}, True)
     m = T.meet(st, "AAPL", q, c)
     assert next(l for l in m["lines"] if l[0] == "Dipper")[1] and m["votes"]["Dipper"] is False
+
+def test_replay_uses_stop_loss():
+    from roman import exits as XT
+    c = [100 + i * 0.5 for i in range(260)]
+    c = c + [c[-1] * 0.7] * 30
+    v = [1e6] * len(c); v[259] = 3e6
+    for i in range(200, 259): v[i] = 1e6
+    rets = XT.replay("AAPL", c, v)
+    assert len(rets) == 1 and rets[0] < -0.25   # gap down is sold at the first close past the stop
+
+def test_cooldown_after_stop_loss():
+    import datetime as dt
+    from roman import agents as A, run as R
+    st = R.new_state()
+    st["trades"] = [{"sym": "AAPL", "side": "SELL", "why": "stop loss", "t": dt.datetime.now(dt.timezone.utc).isoformat()[:16]}]
+    assert "cooling" in A.checker_risk(st, "AAPL", 100)["note"]
+    assert A.checker_risk(st, "MSFT", 100)["ok"]

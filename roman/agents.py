@@ -89,6 +89,9 @@ def checker_risk(state, sym, price, size_mult=1.0):
     from .guard import earnings_soon
     when = earnings_soon(state, sym, dt.date.today().isoformat())
     if when: return {"agent": "C2 risk", "ok": False, "note": f"earnings report on {when}, waiting until it is out"}
+    cut = (dt.datetime.now(dt.timezone.utc) - dt.timedelta(days=C.COOLDOWN_DAYS)).isoformat()[:16]
+    if any(t["sym"] == sym and t.get("why") == "stop loss" and t["t"] >= cut for t in state.get("trades", [])):
+        return {"agent": "C2 risk", "ok": False, "note": "stopped out recently, cooling off"}
     if state["dead"]: return {"agent": "C2 risk", "ok": False, "note": "Roman is dead"}
     if sym in state["positions"]: return {"agent": "C2 risk", "ok": False, "note": "already holding"}
     if len(state["positions"]) >= C.MAX_POSITIONS: return {"agent": "C2 risk", "ok": False, "note": "max positions"}

@@ -159,11 +159,11 @@ def block_reason(c):
 def explore_ok(c):
     return not block_reason(c)
 
-def make_bt(full, today):
+def make_bt(full, today, sym):
     c, v = [x[0] for x in full], [x[1] for x in full]
-    rets = S.past_trades(c, v)
+    rets = XT.replay(sym, c, v)
     sample = [round(r, 4) for r in rets[::max(1, len(rets) // 40)][:40]]      # small, evenly spread sample of past trades
-    return {"date": today, "stats": S.backtest_stats(rets), "rets": sample, "years": round(len(full) / 252, 1)}
+    return {"v": 2, "date": today, "stats": S.backtest_stats(rets), "rets": sample, "years": round(len(full) / 252, 1)}
 
 def step(st, fetch, now, rng, titles_fn=lambda s: [], holdings_fn=lambda e: {}, screener_fn=lambda n: [], inst_fn=lambda s: 0.0, person_news_fn=lambda q: [], insider_fn=lambda s: 0.0, ask_fn=None):
     """One 5-minute heartbeat. `fetch(sym, period)` returns [(close, volume)]."""
@@ -232,10 +232,10 @@ def step(st, fetch, now, rng, titles_fn=lambda s: [], holdings_fn=lambda e: {}, 
         return st
     # entries: the whole universe plus everything Roman found himself
     candidates = [s for s in list(UNIVERSE) + [w for w in st["watch"] if w not in UNIVERSE] if s in live]
-    stale = [s for s in candidates if not st["bt"].get(s) or st["bt"][s].get("date") != today or "stats" not in st["bt"][s]]
+    stale = [s for s in candidates if not st["bt"].get(s) or st["bt"][s].get("date") != today or st["bt"][s].get("v") != 2]
     fulls, herrs = fetch_many(fetch, stale, "max")
     for s, e in list(herrs.items())[:5]: err(st, ts, "history", f"{s}: {e}")
-    for s, full in fulls.items(): st["bt"][s] = make_bt(full, today)
+    for s, full in fulls.items(): st["bt"][s] = make_bt(full, today, s)
     heavy = st.get("heavy_at") is None or (now - dt.datetime.fromisoformat(st["heavy_at"])).total_seconds() >= 1800
     sig, quant, cands, passed = {}, {}, [], 0
     taken = {s["sym"] for s in st["shadow"]}

@@ -43,6 +43,20 @@ def check(p, price, days):
     if price >= p["tp"]: return "take profit"
     return "time exit" if days >= C.MAX_HOLD_DAYS else None
 
+def replay(sym, closes, vols):
+    """Past entry signals, sold by the SAME stop/target/time rules Roman uses today (daily closing prices, fees included)."""
+    rets, i, h = [], 200, C.MAX_HOLD_DAYS
+    while i + h < len(closes):
+        if not S.is_entry(closes, vols, i):
+            i += 1; continue
+        p = {"entry": closes[i]}
+        attach(p, plan(sym, closes[i], closes[i - C.DM_DAYS:i + 1]))
+        for d in range(1, h + 1):
+            if check(p, closes[i + d], d): break
+        rets.append(closes[i + d] / closes[i] - 1 - 2 * C.FEE)
+        i += h
+    return rets
+
 def levels_text(p):
     if p.get("sl") is None: return ""
     return f"stop {p['sl']:.4g} (-{p['risk']:.1%}), target {p['tp']:.4g} (+{p['risk'] * p['rr']:.1%}), {p['kind']}/{p['style']}"
