@@ -130,6 +130,7 @@ tr.row:hover,tr.row.sel{background:rgba(110,168,255,.1)}
 <button data-t="chat"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a8 8 0 01-11.6 7.1L4 20l1-4.6A8 8 0 1121 12z"/></svg><span>Chat</span></button></nav>
 <main>
   <div class="kpis" data-tab="home" id="kpis"></div>
+  <div class="hint" data-tab="home" id="bench" style="display:block"></div>
   <div class="hint" data-tab="home">Swipe sideways to see every chart →</div><div data-tab="home" class="strip" id="strip"></div>
   <div class="grid">
     <section data-tab="home" class="card full" style="animation-delay:.02s"><h2>Today's trade <span id="dailyBadge"></span></h2><div id="daily"></div></section>
@@ -353,7 +354,7 @@ function renderText(){const ex=S.experiment||{},row=(n,e)=>e?`${n}: ${e.n} trade
   $("log").textContent=(S.lessons?"LESSONS ROMAN WROTE FOR HIMSELF:\n"+S.lessons+"\n\n----\n\n":"")+S.log.slice().reverse().slice(0,25).join("\n\n");
   const bs=S.brain_status;$("brain").textContent=bs&&bs.providers.length?"Roman's AI: "+bs.providers.join(", ")+" (calls today: "+Object.entries(bs.used_today).map(([k,v])=>k+" "+v).join(", ")+")":"Roman's AI: not connected yet (he runs on rules)"}
 function render(){if(!S)return;if(!sel){sel=Object.keys(S.positions)[0]||watchSyms()[0]||"AAPL";renderTfs()}
-  renderKPIs();renderDaily();renderStrip();renderWatch();renderTape();renderQuant();renderPos();renderHeat();renderFilings();renderIdeas();renderProps();renderErrors();renderExits();renderMetrics();try{teamPanel()}catch(e){}try{ofcData()}catch(e){console.error("office",e)}renderText();
+  renderKPIs();renderDaily();renderStrip();renderWatch();renderTape();renderQuant();renderPos();renderHeat();renderFilings();renderBench();renderIdeas();renderProps();renderErrors();renderExits();renderMetrics();try{teamPanel()}catch(e){}try{ofcData()}catch(e){console.error("office",e)}renderText();
   drawEq(eqChart._first===undefined);eqChart._first=1;renderMemory();
   drawMain(mainChart._first===undefined);mainChart._first=1;tick();
   if(lastTrades!==null&&S.trades.length>lastTrades){const t=S.trades[S.trades.length-1];hapticBurst(t.side==="BUY"?2:3);beep(t.side==="BUY"?[[660,.12],[880,.18]]:t.pnl>0?[[880,.12],[1175,.2]]:[[330,.2],[247,.25]])}
@@ -473,6 +474,7 @@ async function decide(p,dec){if(PENDING.has(p.id)||LOCALDEC[p.id])return;const u
   finally{PENDING.delete(p.id);renderProps()}}
 function renderErrors(){const e=(S.errors||[]).slice().reverse();$("errs").textContent=e.length?e.slice(0,40).map(x=>`${x.t.slice(5,16).replace("T"," ")} · ${x.w} · ${x.m}${x.n>1?"  (x"+x.n+")":""}`).join("\n"):"No errors. All good.";
   const d=S.data_health||{},tot=Object.values(d).reduce((a,b)=>a+b,0);$("dh").textContent=tot?`Price sources used since the last restart: main ${d.yfinance||0}, backup Yahoo ${d.yahoo_direct||0}, backup Stooq ${d.stooq||0}, all failed ${d.failed||0}`:""}
+function renderBench(){const b=S.bench,p=v=>(v>=0?"+":"")+(v*100).toFixed(2)+"%";$("bench").textContent=b?`Since ${b.since}: Roman ${p(b.roman)} · just holding the S&P 500 (SPY) ${p(b.spy)}`:""}
 function renderFilings(){const F=Object.entries(S.filings||{}),big=v=>{const a=Math.abs(v);return a>=1e9?(v/1e9).toFixed(1)+"B":a>=1e6?(v/1e6).toFixed(1)+"M":(+v).toFixed(2)},
   link=(u,t)=>`<a href="${esc(u)}" target="_blank" rel="noopener" style="color:inherit;text-decoration:underline">${esc(t)}</a>`,box=$("filings"),open=[...box.querySelectorAll("details[open]")].map(d=>d.dataset.s);
   const open_={},tally=[[0,0,0],[0,0,0]];(S.trades||[]).forEach(t=>{if(t.side==="BUY"){if(t.filing_warnings)open_[t.sym]=t.filing_warnings.length?0:1}else if(t.sym in open_){const g=tally[open_[t.sym]];g[0]++;g[1]+=t.pnl>0;g[2]+=t.pnl;delete open_[t.sym]}});

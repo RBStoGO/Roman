@@ -1,3 +1,4 @@
+import datetime as dt
 """Roman's team: 2 researchers, 2 checkers, a boss who reads their reports, and 1 trader."""
 from . import config as C, signals as S, data as D
 from .universe import UNIVERSE
@@ -85,6 +86,9 @@ def equity(state):
 
 # ---- Checker 2: risk and life (the coin flip itself happens in run.py so tails can become learning trades)
 def checker_risk(state, sym, price, size_mult=1.0):
+    from .guard import earnings_soon
+    when = earnings_soon(state, sym, dt.date.today().isoformat())
+    if when: return {"agent": "C2 risk", "ok": False, "note": f"earnings report on {when}, waiting until it is out"}
     if state["dead"]: return {"agent": "C2 risk", "ok": False, "note": "Roman is dead"}
     if sym in state["positions"]: return {"agent": "C2 risk", "ok": False, "note": "already holding"}
     if len(state["positions"]) >= C.MAX_POSITIONS: return {"agent": "C2 risk", "ok": False, "note": "max positions"}

@@ -375,6 +375,9 @@ def check_release(st, path=None):
 def main():
     now = dt.datetime.now(dt.timezone.utc).replace(tzinfo=None)
     st = load()
+    from . import guard as G
+    today = now.date().isoformat()
+    G.update_earnings(st, list(st.get("positions", {})) + list(all_symbols()), today)
     st = step(st, D.history, now, random.Random(), D.news, D.holdings, D.screener, D.institutional_change, D.person_news, D.insider_net, LLM.ask)
     tok = os.environ.get("TELEGRAM_BOT_TOKEN")
     if not tok: print("TELEGRAM: no bot token found (secret TELEGRAM_BOT_TOKEN missing or not passed in roman.yml)")
@@ -383,6 +386,8 @@ def main():
     from . import filings as F
     F.update(st, all_symbols(), now)
     F.record_and_alert(st, now, notify)
+    try: G.scoreboard(st, D.history("SPY", "5d")[-1][0], today)
+    except Exception as e: print("scoreboard failed", e)
     st["brain_status"] = LLM.status(st)
     st["data_health"] = dict(D.STATS)
     check_release(st)
