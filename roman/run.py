@@ -336,7 +336,8 @@ def step(st, fetch, now, rng, titles_fn=lambda s: [], holdings_fn=lambda e: {}, 
     if not curve or (now - dt.datetime.fromisoformat(curve[-1][0])).total_seconds() >= 840:
         st["equity_curve"] = (curve + [[ts, round(A.equity(st), 2)]])[-800:]
     st["log"] = [str(x)[:700] for x in st["log"][-40:]]       # also trims logs saved by older versions
-    st["exit_rules"] = {"profiles": C.EXIT_PROFILES, "explore": {"sl_scale": C.EXPLORE_SL_SCALE, "rr": C.EXPLORE_RR}, "conviction": {"rr_bonus": C.CONVICTION_RR_BONUS}}
+    st["exit_rules"] = {"profiles": C.EXIT_PROFILES, "explore": {"sl_scale": C.EXPLORE_SL_SCALE, "rr": C.EXPLORE_RR}, "conviction": {"rr_bonus": C.CONVICTION_RR_BONUS},
+                         "limits": {"max_positions": C.MAX_POSITIONS, "max_exposure": C.MAX_EXPOSURE}}
     st["updated"] = ts
     return st
 

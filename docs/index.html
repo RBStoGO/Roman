@@ -102,6 +102,9 @@ tr.row:hover,tr.row.sel{background:rgba(110,168,255,.1)}
 .req{padding:10px 0;border-bottom:1px solid #172233}.req .st{display:inline-block;margin:4px 0;font-size:12px;padding:2px 9px;border-radius:999px;background:#1a2538}
 .req .st.done{background:#12503a}.req .st.approved{background:#1f3f80}.req .st.denied,.req .st.declined{background:#5b2a36}
 .req .acts{display:flex;gap:8px;margin-top:6px}.req .acts button{padding:7px 16px;font-weight:600}.req .ok{background:linear-gradient(135deg,#17a56a,#2fe08a);color:#04140c;border:0}.req .no{background:linear-gradient(135deg,#d6405e,#ff5d7a);color:#1a0509;border:0}
+.ofcwrap{overflow-x:auto;-webkit-overflow-scrolling:touch;border-radius:10px;border:1px solid var(--line)}#cOffice{min-width:580px;height:auto;touch-action:pan-x pan-y}
+.ofr{display:flex;gap:10px;align-items:flex-start;padding:7px 0;border-bottom:1px solid var(--line);font-size:12.5px}.ofr:last-child{border:0}.ofr i{width:10px;height:10px;border-radius:50%;flex:none;margin-top:4px}
+.ofq{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}.ofq button{padding:3px 9px;font-size:12px}
 </style></head><body>
 <header>
   <div class="logo"><i>R</i><span>ROMAN</span></div>
@@ -117,6 +120,7 @@ tr.row:hover,tr.row.sel{background:rgba(110,168,255,.1)}
 <nav id="nav"><button data-t="home" class="on"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 11l9-8 9 8M5 10v10h14V10"/></svg><span>Home</span></button>
 <button data-t="market"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg><span>Market</span></button>
 <button data-t="roman"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l2.2 5.6L20 10l-4.4 3.8L17 20l-5-3.1L7 20l1.4-6.2L4 10l5.8-1.4z"/></svg><span>Roman</span></button>
+<button data-t="office"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 21V5l8-2v18M12 9h8v12M4 21h16M8 8h1M8 12h1M8 16h1M15 13h1M15 17h1"/></svg><span>Office</span></button>
 <button data-t="music"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18V5l11-2v13M9 18a3 3 0 11-6 0 3 3 0 016 0zm11-2a3 3 0 11-6 0 3 3 0 016 0z"/></svg><span>Music</span></button>
 <button data-t="chat"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a8 8 0 01-11.6 7.1L4 20l1-4.6A8 8 0 1121 12z"/></svg><span>Chat</span></button></nav>
 <main>
@@ -134,6 +138,9 @@ tr.row:hover,tr.row.sel{background:rgba(110,168,255,.1)}
       <div class="scroll"><table id="quant"></table></div>
       <div class="mut" style="font-size:11px;margin-top:6px">Gates: <span class="gate ok"></span>supply chain &nbsp;<span class="gate ok"></span>money flow + news + whales &nbsp;<span class="gate ok"></span>history check. Green = passed. RSI &gt;70 stretched, &lt;30 beaten down. Vol = yearly volatility.</div></section>
     <section data-tab="market" class="card" style="animation-delay:.3s"><h2>Groups that are working (60 days)</h2><div class="heat" id="heat"></div></section>
+    <section data-tab="office" class="card full" style="animation-delay:.02s"><h2>Roman's office <span id="ofcState"></span><span class="tfs" id="ofcSpd"></span></h2><div class="hint" style="margin:0 0 8px">Swipe sideways if the office is wider than your screen. Every file, stamp and note here comes from Roman's real data.</div><div class="ofcwrap"><canvas id="cOffice"></canvas></div></section>
+    <section data-tab="office" class="card" style="animation-delay:.06s"><h2>Who is doing what</h2><div id="ofcRows"></div></section>
+    <section data-tab="office" class="card" style="animation-delay:.1s"><h2>File on the desk</h2><div id="ofcCase"></div><h2 style="margin-top:14px">What happened lately</h2><div class="log" id="ofcLog"></div></section>
     <section data-tab="roman" class="card" style="animation-delay:.32s"><h2>Roman's own ideas <span class="mut" style="text-transform:none;letter-spacing:0">he acts on these himself, no approval</span></h2><div class="feed scroll" id="ideas" style="max-height:300px"></div></section>
     <section data-tab="roman" class="card" style="animation-delay:.33s"><h2>Roman's requests <span class="mut" style="text-transform:none;letter-spacing:0">he asks first before big changes</span></h2><div class="props scroll" id="props" style="max-height:300px"></div></section>
     <section data-tab="roman" class="card full" style="animation-delay:.335s"><h2>Stops and targets <span class="mut" style="text-transform:none;letter-spacing:0">what works for which trade</span></h2><div class="log" id="exitRules"></div><div class="tw" style="margin-top:8px"><table id="exitStats"></table></div></section>
@@ -340,7 +347,7 @@ function renderText(){const ex=S.experiment||{},row=(n,e)=>e?`${n}: ${e.n} trade
   $("log").textContent=(S.lessons?"LESSONS ROMAN WROTE FOR HIMSELF:\n"+S.lessons+"\n\n----\n\n":"")+S.log.slice().reverse().slice(0,25).join("\n\n");
   const bs=S.brain_status;$("brain").textContent=bs&&bs.providers.length?"Roman's AI: "+bs.providers.join(", ")+" (calls today: "+Object.entries(bs.used_today).map(([k,v])=>k+" "+v).join(", ")+")":"Roman's AI: not connected yet (he runs on rules)"}
 function render(){if(!S)return;if(!sel){sel=Object.keys(S.positions)[0]||watchSyms()[0]||"AAPL";renderTfs()}
-  renderKPIs();renderDaily();renderStrip();renderWatch();renderTape();renderQuant();renderPos();renderHeat();renderIdeas();renderProps();renderErrors();renderExits();renderMetrics();renderText();
+  renderKPIs();renderDaily();renderStrip();renderWatch();renderTape();renderQuant();renderPos();renderHeat();renderIdeas();renderProps();renderErrors();renderExits();renderMetrics();try{ofcData()}catch(e){console.error("office",e)}renderText();
   drawEq(eqChart._first===undefined);eqChart._first=1;renderMemory();
   drawMain(mainChart._first===undefined);mainChart._first=1;tick();
   if(lastTrades!==null&&S.trades.length>lastTrades){const t=S.trades[S.trades.length-1];hapticBurst(t.side==="BUY"?2:3);beep(t.side==="BUY"?[[660,.12],[880,.18]]:t.pnl>0?[[880,.12],[1175,.2]]:[[330,.2],[247,.25]])}
@@ -459,11 +466,160 @@ function renderErrors(){const e=(S.errors||[]).slice().reverse();$("errs").textC
   const d=S.data_health||{},tot=Object.values(d).reduce((a,b)=>a+b,0);$("dh").textContent=tot?`Price sources used since the last restart: main ${d.yfinance||0}, backup Yahoo ${d.yahoo_direct||0}, backup Stooq ${d.stooq||0}, all failed ${d.failed||0}`:""}
 // ---------- tabs ----------
 let TAB=localStorage.getItem("tab")||"home";
-function setTab(t,user){if(!["home","market","roman","music","chat"].includes(t))t="home";TAB=t;localStorage.setItem("tab",t);
+function setTab(t,user){if(!["home","market","office","roman","music","chat"].includes(t))t="home";TAB=t;localStorage.setItem("tab",t);
   document.querySelectorAll("[data-tab]").forEach(e=>e.classList.toggle("on",e.dataset.tab===t));document.querySelectorAll("#nav button").forEach(b=>b.classList.toggle("on",b.dataset.t===t));
+  if(t==="office"){ofcStart();requestAnimationFrame(()=>{try{ofcData()}catch(e){}})}else ofcStop();
   if(user){scrollTo({top:0,behavior:"smooth"});haptic(10)}
   requestAnimationFrame(()=>{try{mainChart.draw();eqChart.draw();Object.values(MC).forEach(m=>m.chart.draw())}catch(e){}})}
 document.querySelectorAll("#nav button").forEach(b=>b.onclick=()=>setTab(b.dataset.t,true));
+// ---------- Office: the bots at work (everything on screen comes from Roman's real data) ----------
+const OFC={W:640,H:420,u:0,idx:0,cases:[],tl:null,speed:+localStorage.getItem("ofcSpd")||2,on:false,last:0,sig:"",panelT:0,say:{},cv:null,tm:0};
+const SEAT={r1:[90,152],r2:[220,152],c1:[90,252],c2:[220,252],boss:[540,150],trader:[540,340]};
+const TRAY={r2:[250,136],c1:[124,236],c2:[254,236],boss:[512,134],trader:[572,324]};
+const ACT={r1:{n:"R1",role:"Researcher 1 \u00b7 supply chain",col:"#4c8dff",hair:"#3b2a1d"},r2:{n:"R2",role:"Researcher 2 \u00b7 money flow & news",col:"#19c3b1",hair:"#c9a14a"},
+  c1:{n:"C1",role:"Checker 1 \u00b7 history",col:"#f5b94a",hair:"#222"},c2:{n:"C2",role:"Checker 2 \u00b7 risk & coin flip",col:"#ff7a59",hair:"#7a3b1d"},
+  boss:{n:"BOSS",role:"The boss \u00b7 reviews every file",col:"#8b5cf6",hair:"#b9b9c9"},trader:{n:"TRADER",role:"Trader \u00b7 places the trades",col:"#26d07c",hair:"#5a2d82"}};
+const KEYS=Object.keys(ACT),OK_C="#26d07c",BAD_C="#ff5470",NA_C="#5b6b80";
+const cut=(s,n)=>{s=String(s==null?"":s);return s.length>n?s.slice(0,n-1)+"\u2026":s};
+function ofcAge(){return S&&S.updated?(Date.now()-new Date(S.updated+"Z"))/60000:9999}
+function ofcMode(){return !S?"none":S.dead?"dead":ofcAge()>20?"sleep":"live"}
+// ---- one "case" = one stock the team is looking at, built from the saved data
+function ofcCase(sym){
+  const g=(S.signals||{})[sym],p=(S.positions||{})[sym],bt=(S.bt||{})[sym]||{},st=bt.stats,R=(S.exit_rules||{}).limits||{};
+  const parts=g&&g.n?String(g.n).split(" | "):[],day=(S.updated||"").slice(0,10),opened=p?String(p.opened).slice(0,10):"";
+  const n=g?(+g.r1)+(+g.r2)+(+g.c1):null,eq=eqOf(),inv=Object.values(S.positions||{}).reduce((a,q)=>a+q.qty*q.last,0),slots=Object.keys(S.positions||{}).length;
+  const maxS=R.max_positions||8,cap=R.max_exposure||.6,expo=eq?inv/eq:0,riskOk=slots<maxS&&expo+.1<=cap;
+  const d=p?{k:opened===day?"buy":"hold",t:opened===day?"BOUGHT":"HOLDING"}:(g&&n===3)?{k:"ok",t:"APPROVED"}:{k:"skip",t:"SKIP"};
+  const m={r1:g?!!g.r1:null,r2:g?!!g.r2:null,c1:g?!!g.c1:null,c2:riskOk,boss:d.k==="skip"?false:true};
+  const r1t=parts[0]||"no supplier report yet",r2t=(parts[1]||"no flow/news report yet")+(g&&g.whale?` \u00b7 WHALE ${String(g.whale).toUpperCase()}`:"");
+  const c1t=st?`${st.n} past trades, ${Math.round(st.win_rate*100)}% won, avg ${(st.avg*100).toFixed(1)}% over ${bt.years||"?"} yrs`:"no history loaded yet";
+  const c2t=`${slots} of ${maxS} slots used, ${(expo*100).toFixed(0)}% invested (cap ${Math.round(cap*100)}%)`+(riskOk?"":" \u00b7 NO ROOM");
+  const bt2=n==null?`${d.t} ${sym}: no team report yet`:`${d.t} ${sym}: ${n} of 3 checks passed`+(p?` \u00b7 P/L ${pct(p.last/p.entry-1)}`+((p.feats||[]).includes("explore")?" \u00b7 daily trade, no coin flip":""):"");
+  const tt=p?`${sym} in at ${fp(p.entry)}`+(p.sl!=null?`, stop ${fp(p.sl)}, target ${fp(p.tp)}`:""):d.k==="ok"?`${sym} approved. Waiting for the coin flip / daily rule`:`Nothing to place for ${sym}`;
+  return{sym,d,m,n,say:{r1:{b:cut(r1t,34),l:`${sym}: ${r1t}`},r2:{b:cut(r2t,34),l:`${sym}: ${r2t}`},c1:{b:cut(c1t,34),l:`${sym}: ${c1t}`},c2:{b:cut(c2t,34),l:c2t},boss:{b:cut(bt2,34),l:bt2},trader:{b:cut(tt,34),l:tt}}}}
+function ofcCases(){const sg=S.signals||{},pos=S.positions||{},top=((S.daily||{}).top||[]).map(t=>t.s);
+  const order=[...Object.keys(pos),...top,...Object.keys(sg).filter(k=>sg[k].r1&&sg[k].r2&&sg[k].c1)],seen=new Set(),out=[];
+  order.forEach(s=>{if(s&&!seen.has(s)&&out.length<8){seen.add(s);out.push(ofcCase(s))}});return out}
+// ---- the timeline of one case: who walks where, who carries the file, when it gets stamped
+function ofcBuild(c){
+  const K={},cur={},tc={},F=[],ST=[];KEYS.forEach(k=>{K[k]=[{t:0,x:SEAT[k][0],y:SEAT[k][1],a:"type"}];cur[k]=SEAT[k].slice();tc[k]=0});
+  const go=(k,pts)=>pts.forEach(([x,y])=>{tc[k]+=Math.hypot(x-cur[k][0],y-cur[k][1])/52;K[k].push({t:tc[k],x,y,a:"walk"});cur[k]=[x,y]});
+  const wait=(k,s,a,say)=>{K[k][K[k].length-1]={t:tc[k],x:cur[k][0],y:cur[k][1],a,say:say||null};tc[k]+=s;K[k].push({t:tc[k],x:cur[k][0],y:cur[k][1],a:"type"})};
+  const at=(k,t)=>{if(tc[k]<t)wait(k,t-tc[k],"type")},rev=a=>a.slice().reverse(),Sy=c.say;
+  go("r1",[[150,152],[150,66],[102,66]]);wait("r1",2.6,"read",Sy.r1);const fa=tc.r1;ST.push({k:"r1",t:fa});
+  go("r1",[[150,66],[150,152],[190,152]]);const t1=tc.r1;F.push({k:"r1",t0:fa,t1},{tray:"r2",t0:t1,t1:t1+.6});go("r1",[[90,152]]);
+  at("r2",t1+.6);go("r2",[[300,152],[300,66]]);wait("r2",2.6,"read",Sy.r2);const fb=tc.r2;ST.push({k:"r2",t:fb});
+  go("r2",[[300,152],[150,152],[150,252],[126,252]]);const t2=tc.r2;F.push({k:"r2",t0:t1+.6,t1:t2},{tray:"c1",t0:t2,t1:t2+.6});go("r2",[[150,252],[150,152],[220,152]]);
+  at("c1",t2+.6);go("c1",[[150,252],[150,372],[102,372]]);wait("c1",2.6,"read",Sy.c1);const fc=tc.c1;ST.push({k:"c1",t:fc});
+  go("c1",[[150,372],[150,252],[190,252]]);const t3=tc.c1;F.push({k:"c1",t0:t2+.6,t1:t3},{tray:"c2",t0:t3,t1:t3+.4});go("c1",[[90,252]]);
+  at("c2",t3+.4);wait("c2",2.4,"coin",Sy.c2);const fd=tc.c2;ST.push({k:"c2",t:fd});
+  const door=[[300,252],[300,170],[420,170],[470,170],[500,178],[512,178]];go("c2",door);const t4=tc.c2;F.push({k:"c2",t0:t3+.4,t1:t4},{tray:"boss",t0:t4,t1:1e9});
+  wait("c2",.6,"type");go("c2",rev([[220,252],...door.slice(0,-1)]).slice(0));
+  at("boss",t4);wait("boss",3,"read",Sy.boss);const fe=tc.boss;ST.push({k:"boss",t:fe});wait("boss",1.2,"think",Sy.boss);
+  if(c.d.k!=="skip"){at("trader",fe);const tp=[[420,340],[420,170],[470,170],[500,178],[512,178]];go("trader",tp);wait("trader",.8,"type");const tk=tc.trader;
+    go("trader",rev([[540,340],...tp.slice(0,-1)]));const t5=tc.trader;F.push({tk:1,k:"trader",t0:tk,t1:t5},{tk:1,tray:"trader",t0:t5,t1:1e9});wait("trader",3,"type",Sy.trader)}
+  else{at("trader",fe);wait("trader",3,"type",Sy.trader)}
+  let T=0;KEYS.forEach(k=>{if(cur[k][0]!==SEAT[k][0]||cur[k][1]!==SEAT[k][1])go(k,[SEAT[k]]);T=Math.max(T,tc[k])});T+=1.5;KEYS.forEach(k=>at(k,T));
+  return{K,F,ST,T}}
+function ofcPos(k,u){const a=OFC.tl.K[k];let i=0;while(i<a.length-2&&a[i+1].t<=u)i++;const p=a[i],q=a[Math.min(i+1,a.length-1)];
+  if(q===p||(q.x===p.x&&q.y===p.y))return{x:p.x,y:p.y,walk:false,dir:1,a:p.a,say:p.say};const f=Math.max(0,Math.min(1,(u-p.t)/Math.max(.001,q.t-p.t)));
+  return{x:p.x+(q.x-p.x)*f,y:p.y+(q.y-p.y)*f,walk:true,dir:q.x>=p.x?1:-1,a:"walk"}}
+function ofcLoad(i){OFC.idx=OFC.cases.length?((i%OFC.cases.length)+OFC.cases.length)%OFC.cases.length:0;OFC.u=0;OFC.say={};OFC.tl=OFC.cases.length?ofcBuild(OFC.cases[OFC.idx]):null}
+function ofcData(){if(!S)return;const was=OFC.cases[OFC.idx]&&OFC.cases[OFC.idx].sym;OFC.cases=ofcCases();
+  const sig=JSON.stringify(OFC.cases.map(c=>[c.sym,c.d.k,c.m,c.say.c2.l]));
+  if(sig!==OFC.sig||!OFC.tl&&OFC.cases.length){OFC.sig=sig;const j=OFC.cases.findIndex(c=>c.sym===was);const keepU=j>=0?OFC.u:0;ofcLoad(j>=0?j:0);if(j>=0&&OFC.tl)OFC.u=Math.min(keepU,OFC.tl.T-.01)}
+  ofcPanel();if(!OFC.on||REDUCED)ofcDraw()}
+// ---- drawing
+function rr(c,x,y,w,h,r){c.beginPath();c.moveTo(x+r,y);c.arcTo(x+w,y,x+w,y+h,r);c.arcTo(x+w,y+h,x,y+h,r);c.arcTo(x,y+h,x,y,r);c.arcTo(x,y,x+w,y,r);c.closePath()}
+function spark(c,x,y,w,h,arr,col){if(!arr||arr.length<2){c.strokeStyle=col+"88";c.beginPath();for(let i=0;i<=w;i+=3){const yy=y+h/2+Math.sin(i/4+OFC.tm*3)*h*.25;i?c.lineTo(x+i,yy):c.moveTo(x+i,yy)}c.stroke();return}
+  const mn=Math.min(...arr),mx=Math.max(...arr),r=(mx-mn)||1;c.strokeStyle=col;c.beginPath();arr.forEach((v,i)=>{const px=x+i/(arr.length-1)*w,py=y+h-(v-mn)/r*h;i?c.lineTo(px,py):c.moveTo(px,py)});c.stroke()}
+function ofcPerson(c,k,s,mode){const A=ACT[k],ph=s.walk?Math.sin(OFC.tm*10):0,bob=s.walk?Math.abs(ph)*1.3:(s.a==="type"?Math.sin(OFC.tm*14)*.5:0),sl=mode==="sleep"||mode==="dead";
+  c.save();c.translate(s.x,s.y);c.fillStyle="#0007";c.beginPath();c.ellipse(0,1,8,3,0,0,7);c.fill();
+  c.fillStyle="#1d2636";c.fillRect(-4.5,-10-Math.max(0,ph)*2,3.5,10);c.fillRect(1,-10-Math.max(0,-ph)*2,3.5,10);
+  c.fillStyle=k==="boss"?"#2a2140":A.col;rr(c,-6.5,-24-bob,13,15,3);c.fill();if(k==="boss"){c.fillStyle="#ff5470";c.fillRect(-1,-23-bob,2,8)}
+  c.fillStyle=k==="boss"?"#2a2140":A.col;const up=s.a==="read"||s.a==="type"||s.a==="coin";
+  if(up){c.fillRect(-9,-21-bob+(s.a==="type"?Math.sin(OFC.tm*18)*1:0),3,7);c.fillRect(6,-21-bob+(s.a==="type"?Math.cos(OFC.tm*18)*1:0),3,7)}else{c.fillRect(-9,-22-bob-ph*2,3,9);c.fillRect(6,-22-bob+ph*2,3,9)}
+  c.save();c.translate(0,-31-bob);if(sl)c.rotate(.35);c.fillStyle="#f1c8a0";c.beginPath();c.arc(0,0,5.6,0,7);c.fill();c.fillStyle=A.hair;c.beginPath();c.arc(0,-1,5.8,Math.PI,0);c.fill();
+  c.fillStyle="#1b1b1b";if(sl){c.fillRect(-3.5,1,2.5,.9);c.fillRect(1,1,2.5,.9)}else{const ex=s.walk?s.dir*1.2:0;c.fillRect(-3+ex,.4,1.6,1.6);c.fillRect(1.6+ex,.4,1.6,1.6)}c.restore();
+  if(s.a==="coin"&&!sl){const sp=Math.abs(Math.cos(OFC.tm*8));c.fillStyle="#f5b94a";c.beginPath();c.ellipse(11,-44-Math.abs(Math.sin(OFC.tm*4))*8,3.5*sp+.6,3.5,0,0,7);c.fill()}
+  if(sl){c.fillStyle="#9fb3c8";c.font="bold 9px system-ui";c.fillText("z",8,-40-bob);c.font="bold 7px system-ui";c.fillText("z",13,-47)}
+  c.restore()}
+function ofcTag(c,k,s){const A=ACT[k];c.save();c.font="bold 8.5px system-ui";const w=c.measureText(A.n).width+8,x=s.x-w/2,y=s.y-52;c.fillStyle=A.col+"dd";rr(c,x,y,w,11,5);c.fill();c.fillStyle="#08110d";c.textAlign="center";c.fillText(A.n,s.x,y+8.6);c.restore()}
+function ofcBubble(c,k,s){if(!s.say||!s.say.b)return;c.save();c.font="9px system-ui";const t=s.say.b,w=Math.min(190,c.measureText(t).width+12),x=Math.max(4,Math.min(OFC.W-w-4,s.x-w/2)),y=s.y-72;
+  c.fillStyle="#f4f7fb";rr(c,x,y,w,15,6);c.fill();c.beginPath();c.moveTo(s.x-3,y+15);c.lineTo(s.x+3,y+15);c.lineTo(s.x,y+20);c.fill();c.fillStyle="#0c121c";c.textAlign="left";c.fillText(t,x+6,y+10.5);c.restore()}
+function ofcFolder(c,x,y,sym,u,tk,dec){c.save();c.translate(x,y);
+  if(tk){c.fillStyle="#fff";c.fillRect(-7,-5,14,9);c.fillStyle=dec.k==="skip"?BAD_C:OK_C;c.font="bold 6px system-ui";c.textAlign="center";c.fillText(dec.k==="buy"?"BUY":dec.k==="hold"?"HOLD":"OK",0,2);c.restore();return}
+  c.fillStyle="#e8c46a";c.fillRect(-8,-6,16,11);c.fillStyle="#cfa94a";c.fillRect(-8,-8,7,3);
+  const C=OFC.cases[OFC.idx];c.font="bold 8px system-ui";c.textAlign="center";const w=c.measureText(sym).width+10;c.fillStyle="#0c121cee";rr(c,-w/2,-26,w,11,4);c.fill();c.fillStyle="#fff";c.fillText(sym,0,-17.5);
+  OFC.tl.ST.forEach((s,i)=>{const on=u>=s.t;c.fillStyle=!on?"#2a3648":C.m[s.k]===true?OK_C:C.m[s.k]===false?BAD_C:NA_C;c.beginPath();c.arc(-8+i*4.4+1.6,-1,1.9,0,7);c.fill()});c.restore()}
+function ofcScene(c,mode,C,u){const W=OFC.W,H=OFC.H,tm=OFC.tm,dim=mode!=="live";
+  c.fillStyle="#0e1520";c.fillRect(0,0,W,H);c.strokeStyle="#131d2b";c.lineWidth=1;for(let x=0;x<W;x+=32){c.beginPath();c.moveTo(x,0);c.lineTo(x,H);c.stroke()}for(let y=0;y<H;y+=32){c.beginPath();c.moveTo(0,y);c.lineTo(W,y);c.stroke()}
+  const lab=(t,x,y,col)=>{c.fillStyle=col||"#6f7d90";c.font="bold 8.5px system-ui";c.textAlign="left";c.fillText(t,x,y)};
+  // archive shelves
+  c.fillStyle="#1a2535";c.fillRect(36,18,120,42);for(let r=0;r<2;r++)for(let i=0;i<12;i++){c.fillStyle=["#e8c46a","#7aa7ff","#8fe3c0","#ff9d8a"][(i+r)%4];c.fillRect(40+i*9.6,22+r*19,7,15)}lab("ARCHIVE",36,13);
+  // market wall: real charts
+  c.fillStyle="#1a2535";c.fillRect(232,16,176,44);lab("MARKET WALL",232,13);const ch=S.charts||{},cs=Object.keys(ch);
+  for(let i=0;i<3;i++){const sx=238+i*57;c.fillStyle="#0a1018";c.fillRect(sx,21,52,34);const s=cs[i];c.lineWidth=1.2;if(s){const a=ch[s].close.slice(-40);spark(c,sx+3,26,46,22,a,a[a.length-1]>=a[0]?OK_C:BAD_C);c.fillStyle="#8b98a9";c.font="7px system-ui";c.fillText(s,sx+3,53)}else spark(c,sx+3,26,46,22,null,"#4c8dff")}
+  // history vault
+  c.fillStyle="#2a3140";c.fillRect(36,324,120,46);c.fillStyle="#394457";c.fillRect(40,328,50,38);c.strokeStyle="#8b98a9";c.lineWidth=2;c.beginPath();c.arc(65,347,10,0,7);c.stroke();c.beginPath();c.moveTo(65,339);c.lineTo(65,355);c.moveTo(57,347);c.lineTo(73,347);c.stroke();c.fillStyle="#394457";c.fillRect(96,328,56,38);lab("HISTORY VAULT",36,382);
+  // cubicles
+  [["r1","SUPPLY CHAIN"],["r2","MONEY FLOW + NEWS"],["c1","HISTORY CHECK"],["c2","RISK + COIN"]].forEach(([k,t])=>{const [x,y]=SEAT[k],a=ACT[k];c.fillStyle="#17212f";c.fillRect(x-44,y-66,88,34);c.fillStyle=a.col+"55";c.fillRect(x-44,y-66,88,3);c.fillRect(x-44,y-66,3,34);lab(t,x-38,y-55,a.col)});
+  lab("COFFEE",326,208);c.fillStyle="#2b6cb0";c.fillRect(326,214,10,14);c.fillStyle="#8fd0ff";c.fillRect(327,214,8,6);
+  // boss room
+  c.fillStyle="#17142a";c.fillRect(440,18,196,214);c.strokeStyle="#3a3361";c.lineWidth=3;c.beginPath();c.moveTo(440,18);c.lineTo(440,150);c.moveTo(440,190);c.lineTo(440,232);c.lineTo(636,232);c.lineTo(636,18);c.lineTo(440,18);c.stroke();
+  c.strokeStyle="#8b5cf6";c.lineWidth=2;c.beginPath();c.moveTo(440,150);c.lineTo(440,190);c.setLineDash([3,3]);c.stroke();c.setLineDash([]);lab("BOSS'S ROOM",452,34,"#8b5cf6");
+  c.fillStyle="#0c1730";c.fillRect(470,40,110,34);c.fillStyle="#1d3560";for(let i=0;i<9;i++)c.fillRect(474+i*12,56-((i*7)%5)*4,8,18);c.fillStyle="#1f7a4a";c.fillRect(612,196,10,18);c.beginPath();c.arc(617,194,9,0,7);c.fill();
+  // trading desk area
+  c.fillStyle="#101a28";c.fillRect(440,252,196,160);lab("TRADING DESK",452,268,"#26d07c");c.fillStyle="#1d2636";c.fillRect(424,250,2,160);
+  // seated people (their legs hide behind the desk)
+  const seated=[],walkers=[];KEYS.forEach(k=>{const s=OFC.tl&&!dim?ofcPos(k,u):{x:SEAT[k][0],y:SEAT[k][1],walk:false,dir:1,a:dim?"sleep":"type"};s.k=k;const sx=SEAT[k];(!s.walk&&Math.abs(s.x-sx[0])<1&&Math.abs(s.y-sx[1])<1?seated:walkers).push(s)});
+  seated.forEach(s=>ofcPerson(c,s.k,s,mode));
+  // desks (front layer)
+  KEYS.forEach(k=>{const [x,y]=SEAT[k],a=ACT[k],big=k==="boss"?1.3:1,w=68*big;c.fillStyle=k==="boss"?"#4a3a2a":"#2c3a4f";c.fillRect(x-w/2,y-20,w,18);c.fillStyle="#0007";c.fillRect(x-w/2,y-2,w,2);
+    const mx=x+w/2-20,my=y-36;c.fillStyle="#0a1018";rr(c,mx,my,20,15,2);c.fill();c.strokeStyle=a.col+"aa";c.lineWidth=1;c.stroke();c.lineWidth=1.1;
+    const live=!dim&&OFC.tl&&ofcPos(k,u).a!=="walk";
+    if(k==="trader"&&C&&S.charts&&S.charts[C.sym]){const arr=S.charts[C.sym].close.slice(-30);spark(c,mx+2,my+2,16,11,arr,arr[arr.length-1]>=arr[0]?OK_C:BAD_C)}
+    else if(live){c.strokeStyle=a.col+"aa";for(let i=0;i<3;i++){const ww=6+((Math.sin(tm*2+i+k.length)+1)*4);c.beginPath();c.moveTo(mx+3,my+4+i*4);c.lineTo(mx+3+ww,my+4+i*4);c.stroke()}}
+    c.fillStyle="#3a4a63";c.fillRect(x-w/2+6,y-8,18,4)});
+  Object.entries(TRAY).forEach(([k,[x,y]])=>{c.fillStyle="#1a2433";c.fillRect(x-9,y,18,5);c.strokeStyle=ACT[k].col+"77";c.strokeRect(x-9,y,18,5)});
+  c.fillStyle="#3a2f55";rr(c,500,114,28,8,2);c.fill();c.fillStyle="#d9c9ff";c.font="bold 6px system-ui";c.textAlign="center";c.fillText("BOSS",514,120);
+  walkers.sort((a,b)=>a.y-b.y).forEach(s=>ofcPerson(c,s.k,s,mode));
+  // the file (folder) and the order ticket
+  if(OFC.tl&&C&&mode==="live"){let fd=null,tk=null;OFC.tl.F.forEach(f=>{if(u>=f.t0&&u<f.t1){if(f.tk)tk=f;else fd=f}});
+    const place=f=>{if(f.tray){const [x,y]=TRAY[f.tray];return[x,y-6]}const s=ofcPos(f.k,u);return[s.x+(s.dir||1)*9,s.y-14]};
+    if(fd){const [x,y]=place(fd);ofcFolder(c,x,y,C.sym,u,false,C.d)}if(tk){const [x,y]=place(tk);ofcFolder(c,x,y,C.sym,u,true,C.d)}
+    // big stamp on the boss's desk when he decides
+    const bs=OFC.tl.ST.find(s=>s.k==="boss");if(bs&&u>=bs.t&&u<bs.t+3.2){const f=Math.min(1,(u-bs.t)/.25),col=C.d.k==="skip"?BAD_C:OK_C;c.save();c.translate(540,112);c.rotate(-.18);c.globalAlpha=f;c.strokeStyle=col;c.fillStyle=col;c.lineWidth=2.5;c.strokeRect(-34*(2-f),-11*(2-f),68*(2-f),22*(2-f));c.font=`bold ${12*(2-f)}px system-ui`;c.textAlign="center";c.fillText(C.d.t,0,5);c.restore()}}
+  // name tags and speech bubbles on top
+  KEYS.forEach(k=>{const s=OFC.tl&&!dim?ofcPos(k,u):{x:SEAT[k][0],y:SEAT[k][1]};ofcTag(c,k,s);ofcBubble(c,k,s)});
+  if(mode==="dead"){c.fillStyle="#000a";c.fillRect(0,0,W,H);c.fillStyle="#4a5568";rr(c,290,150,60,80,26);c.fill();c.fillStyle="#cbd5e0";c.font="bold 13px system-ui";c.textAlign="center";c.fillText("R.I.P.",320,190);c.font="bold 12px system-ui";c.fillText("ROMAN",320,208);c.font="11px system-ui";c.fillStyle="#fff";c.fillText("The account hit zero. The whole office has gone home.",320,262)}
+  else if(mode==="sleep"){c.fillStyle="#050a14aa";c.fillRect(0,0,W,H);c.fillStyle="#fff";c.font="bold 13px system-ui";c.textAlign="center";c.fillText("Everyone is asleep: no heartbeat for "+Math.round(ofcAge())+" minutes",320,206)}
+  else if(!OFC.cases.length){c.fillStyle="#050a14aa";c.fillRect(0,0,W,H);c.fillStyle="#fff";c.font="bold 12px system-ui";c.textAlign="center";c.fillText("Waiting for the first scan. The team is at their desks.",320,206)}}
+function ofcDraw(){const cv=OFC.cv||(OFC.cv=$("cOffice"));if(!cv||!S)return;const W=cv.clientWidth;if(!W)return;const H=Math.round(W*OFC.H/OFC.W),dpr=window.devicePixelRatio||1;cv.style.height=H+"px";
+  if(cv.width!==Math.round(W*dpr)||cv.height!==Math.round(H*dpr)){cv.width=Math.round(W*dpr);cv.height=Math.round(H*dpr)}
+  const c=cv.getContext("2d");if(!c)return;c.setTransform(dpr*W/OFC.W,0,0,dpr*W/OFC.W,0,0);ofcScene(c,ofcMode(),OFC.cases[OFC.idx],OFC.u)}
+function ofcStep(dt){OFC.tm+=dt;if(ofcMode()!=="live"||!OFC.tl)return;OFC.u+=dt*OFC.speed;
+  KEYS.forEach(k=>{const s=ofcPos(k,OFC.u);if(s.say)OFC.say[k]=s.say.l});
+  if(OFC.u>=OFC.tl.T)ofcLoad(OFC.idx+1)}
+function ofcFrame(ts){if(!OFC.on)return;const dt=Math.min(.1,(ts-OFC.last)/1000||0);OFC.last=ts;ofcStep(dt);ofcDraw();if(ts-OFC.panelT>600){OFC.panelT=ts;ofcPanel()}requestAnimationFrame(ofcFrame)}
+function ofcStart(){if(REDUCED){ofcData();return}if(OFC.on)return;OFC.on=true;OFC.last=performance.now();requestAnimationFrame(ofcFrame)}
+function ofcStop(){OFC.on=false}
+document.addEventListener("visibilitychange",()=>{if(!document.hidden&&TAB==="office"&&!OFC.on)ofcStart()});
+// ---- the text next to the picture
+const ACTL={walk:"walking",read:"reading",type:"working at the desk",coin:"flipping the coin",think:"thinking",sleep:"asleep"};
+function ofcPanel(){if(!S||!$("ofcRows"))return;const mode=ofcMode(),C=OFC.cases[OFC.idx];
+  $("ofcState").innerHTML=mode==="dead"?'<span class="dot bad"></span>Roman is dead':mode==="sleep"?'<span class="dot bad"></span>asleep (heartbeat late)':'<span class="dot on"></span>working';
+  $("ofcSpd").innerHTML=[1,2,4].map(v=>`<button class="${OFC.speed===v?"on":""}" data-v="${v}">${v}\u00d7</button>`).join("");$("ofcSpd").querySelectorAll("button").forEach(b=>b.onclick=()=>{OFC.speed=+b.dataset.v;localStorage.setItem("ofcSpd",OFC.speed);ofcPanel()});
+  $("ofcRows").innerHTML=KEYS.map(k=>{const a=ACT[k],s=OFC.tl&&mode==="live"?ofcPos(k,OFC.u):{a:"sleep"};const act=mode==="live"?(ACTL[s.a]||"working"):"not moving";
+    return`<div class="ofr"><i style="background:${a.col}"></i><div><b>${esc(a.role)}</b><div class="mut">${esc(act)}${OFC.say[k]?": ":""}<span style="color:var(--text)">${esc(OFC.say[k]||"")}</span></div></div></div>`}).join("");
+  if(C){const mk=v=>v===true?'<span class="up">\u2714</span>':v===false?'<span class="dn">\u2718</span>':'<span class="mut">?</span>',stamped=k=>{const s=OFC.tl&&OFC.tl.ST.find(x=>x.k===k);return s&&OFC.u>=s.t};
+    $("ofcCase").innerHTML=`<div style="font-size:16px;font-weight:650">${esc(C.sym)} <span class="badge ${C.d.k==="skip"?"":"b-trade"}" style="${C.d.k==="skip"?"background:#5b2a36":""}">${stamped("boss")||mode!=="live"?esc(C.d.t):"UNDER REVIEW"}</span></div>
+     <div class="mut" style="margin:6px 0">${["r1","r2","c1","c2"].map(k=>`${mk(C.m[k])} ${ACT[k].n}`).join(" &nbsp; ")}</div>`+
+     ["r1","r2","c1","c2"].map(k=>`<div style="font-size:12px;margin-top:4px"><b style="color:${ACT[k].col}">${ACT[k].n}</b> ${esc(C.say[k].l.replace(C.sym+": ",""))}</div>`).join("")+
+     `<div class="mut" style="font-size:11.5px;margin-top:8px">Files waiting in the queue (tap one to watch it):</div><div class="ofq">${OFC.cases.map((q,i)=>`<button class="${i===OFC.idx?"on":""}" data-i="${i}">${esc(q.sym)}</button>`).join("")}</div>`;
+    $("ofcCase").querySelectorAll(".ofq button").forEach(b=>b.onclick=()=>{ofcLoad(+b.dataset.i);ofcPanel();if(!OFC.on)ofcDraw()})}
+  else $("ofcCase").innerHTML='<span class="mut">No files yet. Once Roman has scanned the market, the team starts passing files around.</span>';
+  const note=(S.daily||{}).note;$("ofcLog").textContent=(note?"TODAY: "+note+"\n\n":"")+(S.log||[]).slice(-6).reverse().map(x=>cut(x,170)).join("\n\n")}
 // ---------- start ----------
 if("serviceWorker" in navigator)navigator.serviceWorker.register("sw.js");
 setTab(TAB);renderSpot();if(window.indexedDB)LIB.load();setSound(soundOn);tick();requestAnimationFrame(tapeLoop);
