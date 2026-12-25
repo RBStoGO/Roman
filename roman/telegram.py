@@ -27,4 +27,7 @@ def poll(st, token, owner, reply_fn):
         if not owner:
             send(token, cid, f"G'day! Your chat id is {cid}. Add it to GitHub as a secret named TELEGRAM_CHAT_ID so I only talk to you.")
         elif cid == str(owner):
-            send(token, cid, reply_fn(text))
+            try: reply = reply_fn(text)
+            except Exception as e:
+                print("chat reply failed", e); reply = "Sorry mate, I had a hiccup. Try again in a bit."
+            send(token, cid, reply)

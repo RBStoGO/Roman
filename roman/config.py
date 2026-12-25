@@ -25,7 +25,7 @@ MIN_LEARN_SAMPLES = 30     # until Roman has seen this many finished trades he e
 MIN_LEARNED_SCORE = 0.45   # after that, reasons that mostly lose get vetoed
 WHALE_Z = 3.0              # a day with dollar volume this many std-devs above normal = a whale
 # --- the AI brain: free tiers run out, so Roman spreads calls over several providers and keys
-DAILY_CAPS = {"gemini": 150, "groq": 400, "openrouter": 40, "mistral": 60, "xai": 50}  # calls/day he allows himself per provider
+DAILY_CAPS = {"gemini": 150, "groq": 100, "openrouter": 40, "mistral": 60, "xai": 50}  # calls/day he allows himself per provider
 MAX_VERDICTS_PER_RUN = 3
 MAX_VERDICTS_PER_DAY = 40
 AI_VETO_CONFIDENCE = 0.7

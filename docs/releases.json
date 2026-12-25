@@ -60,6 +60,20 @@
    "notes": "Past-trade tests now use the same stop and target rules as real trades. No rebuying for 3 days after a stop loss. Tap a card title to fold it.",
    "done": [],
    "declined": []
+  },
+  {
+   "version": "2026-12-25-ui",
+   "date": "2026-12-25",
+   "notes": "New dashboard look and a smarter Roman. Cleaner header and cards, real tabs (bottom bar on phones), a What's new panel, a Talk tab with an optional voice sphere (microphone stays off until you turn it on), live prices in the positions table, offline viewing of the last saved copy, and an update-ready bar. Roman now knows market holidays, AI jobs retry if the AI is down, people news is checked every 30 minutes instead of every 5, Groq uses a current model, and stop cooldowns use the heartbeat clock.",
+   "done": [
+    "Redesign the dashboard UI",
+    "Add a What's new panel",
+    "Add voice chat with Roman",
+    "Fix market holidays",
+    "Fix Groq model and AI retry",
+    "Show live prices in positions"
+   ],
+   "declined": []
   }
  ]
 }

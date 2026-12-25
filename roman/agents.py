@@ -85,11 +85,12 @@ def equity(state):
     return state["cash"] + sum(p["qty"] * p["last"] for p in state["positions"].values())
 
 # ---- Checker 2: risk and life (the coin flip itself happens in run.py so tails can become learning trades)
-def checker_risk(state, sym, price, size_mult=1.0):
+def checker_risk(state, sym, price, size_mult=1.0, now=None):
     from .guard import earnings_soon
-    when = earnings_soon(state, sym, dt.date.today().isoformat())
+    now = now or dt.datetime.now(dt.timezone.utc).replace(tzinfo=None)     # the heartbeat's clock (or real time when called alone)
+    when = earnings_soon(state, sym, now.date().isoformat())
     if when: return {"agent": "C2 risk", "ok": False, "note": f"earnings report on {when}, waiting until it is out"}
-    cut = (dt.datetime.now(dt.timezone.utc) - dt.timedelta(days=C.COOLDOWN_DAYS)).isoformat()[:16]
+    cut = (now - dt.timedelta(days=C.COOLDOWN_DAYS)).isoformat()[:16]
     if any(t["sym"] == sym and t.get("why") == "stop loss" and t["t"] >= cut for t in state.get("trades", [])):
         return {"agent": "C2 risk", "ok": False, "note": "stopped out recently, cooling off"}
     if state["dead"]: return {"agent": "C2 risk", "ok": False, "note": "Roman is dead"}

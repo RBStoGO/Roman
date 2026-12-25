@@ -88,8 +88,15 @@ def holdings(etf):
     """Top holdings of a group (sector ETF) as {symbol: weight}. Empty dict if Yahoo says no."""
     try:
         import yfinance as yf
-        df = yf.Ticker(etf).funds_data.top_holdings
-        return {str(i): float(r["Holding Percent"]) for i, r in df.iterrows()}
+        fd = yf.Ticker(etf).funds_data
+        df = fd.top_holdings if fd is not None else None
+        if df is None or getattr(df, "empty", True): return {}
+        out = {}
+        for i, r in df.iterrows():
+            v = r.get("Holding Percent")
+            if isinstance(v, dict): v = v.get("raw", 0)      # newer yfinance can wrap numbers as {raw, fmt}
+            out[str(i)] = float(v)
+        return out
     except Exception:
         return {}
 
@@ -107,6 +114,7 @@ def institutional_change(sym):
     try:
         import yfinance as yf
         df = yf.Ticker(sym).institutional_holders
+        if df is None or getattr(df, "empty", True) or "pctChange" not in df: return 0.0
         return float(df["pctChange"].dropna().sum())
     except Exception:
         return 0.0
@@ -127,6 +135,7 @@ def insider_net(sym):
     try:
         import yfinance as yf
         df = yf.Ticker(sym).insider_transactions
+        if df is None or getattr(df, "empty", True): return 0.0
         tot = 0.0
         for _, r in df.head(20).iterrows():
             t = str(r.get("Text", "")).lower() + str(r.get("Transaction", "")).lower()

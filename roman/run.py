@@ -12,7 +12,7 @@ def new_state():
             "dead": False, "bt": {}, "charts": {}, "peak": C.START_CASH, "equity_curve": [], "updated": None,
             "watch": {}, "groups": [], "climate": {}, "discovery_date": None,
             "learn": {}, "learn_total": 0, "experiment": {}, "shadow": [],
-            "people": {"pending": [], "track": {}, "seen": []},
+            "people": {"pending": [], "track": {}, "seen": [], "scan_at": None},
             "brain": LLM.new_brain(), "lessons": "", "lessons_date": None, "tg_offset": 0,
             "signals": {}, "quant": {}, "ideas": [], "ideas_date": None, "heavy_at": None, "people_extra": {}, "people_date": None,
             "lifetime": {"since": None, "closed": 0, "wins": 0, "pnl": 0.0, "by_sym": {}, "exits": {}}, "equity_daily": [], "day_start": {},
@@ -29,7 +29,15 @@ def load():
     except Exception as e:
         raise RuntimeError(f"Roman's save file exists but could not be read ({e}). Stopping so nothing is wiped.")
     if not isinstance(saved, dict): raise RuntimeError("Roman's save file is not a valid save. Stopping so nothing is wiped.")
-    base.update(saved)
+    return _merge(base, saved)
+
+def _merge(base, saved):
+    """Fill in any new keys added by an update, even inside a partial old sub-section (e.g. lifetime, people)."""
+    for k, v in saved.items():
+        if isinstance(v, dict) and isinstance(base.get(k), dict):
+            base[k] = _merge(dict(base[k]), v)
+        else:
+            base[k] = v
     return base
 
 def save(st):
@@ -49,13 +57,24 @@ def notify(msg, important=False):
         except Exception as e:
             print("notify failed", e)
 
+# NYSE full-day holidays and 1pm early closes (from NYSE's published calendar). Add 2029 before it starts.
+HOLIDAYS = {dt.date.fromisoformat(d) for d in (
+    "2026-12-25 2027-01-01 2027-01-18 2027-02-15 2027-03-26 2027-05-31 2027-06-18 2027-07-05 2027-09-06 2027-11-25 2027-12-24 "
+    "2028-01-17 2028-02-21 2028-04-14 2028-05-29 2028-06-19 2028-07-04 2028-09-04 2028-11-23 2028-12-25").split()}
+EARLY_CLOSES = {dt.date.fromisoformat(d) for d in "2026-12-24 2027-11-26 2028-07-03 2028-11-24".split()}
+
 def market_open(now):
     """US stocks, New York time (handles summer/winter). `now` is UTC.
     23x5: Sunday 9pm -> Friday 8pm, with a pause 8-9pm Monday-Thursday. 'regular': 9:30am-4pm Mon-Fri."""
     et = now.replace(tzinfo=dt.timezone.utc).astimezone(ZoneInfo("America/New_York"))
     wd, m = et.weekday(), et.hour * 60 + et.minute
+    day, early = et.date(), et.date() in EARLY_CLOSES
     if C.STOCK_HOURS == "regular":
-        return wd < 5 and 9 * 60 + 30 <= m < 16 * 60
+        return day not in HOLIDAYS and wd < 5 and 9 * 60 + 30 <= m < (13 if early else 16) * 60
+    # overnight trading: nothing from the evening before a holiday until 9pm on the holiday itself
+    if day in HOLIDAYS and not (m >= 21 * 60 and wd != 4): return False
+    if m >= 20 * 60 and day + dt.timedelta(days=1) in HOLIDAYS: return False
+    if early and 17 * 60 <= m < 21 * 60: return False
     if wd == 6: return m >= 21 * 60                       # Sunday: opens 9pm
     if wd <= 3: return not (20 * 60 <= m < 21 * 60)       # Mon-Thu: nightly 8-9pm pause
     if wd == 4: return m < 20 * 60                        # Friday: closes 8pm
@@ -64,7 +83,9 @@ def market_open(now):
 def trading_allowed(sym, now):
     kind = UNIVERSE.get(sym, ("stock",))[0]
     if kind == "crypto": return True
-    if kind == "future": return now.weekday() < 5
+    if kind == "future":
+        et = now.replace(tzinfo=dt.timezone.utc).astimezone(ZoneInfo("America/New_York"))
+        return et.weekday() < 5 and et.date() not in HOLIDAYS
     return market_open(now)
 
 def log(st, msg):
@@ -227,7 +248,7 @@ def step(st, fetch, now, rng, titles_fn=lambda s: [], holdings_fn=lambda e: {}, 
     loss_hit = eq < st["day_start"]["eq"] * (1 - C.DAILY_LOSS_LIMIT)
     if loss_hit: log(st, f"{ts} daily loss limit reached: no new buys until tomorrow (New York time)")
     if eq <= 0:
-        st["dead"] = True; st["positions"] = {}; st["cash"] = 0
+        st["dead"] = True; st["positions"] = {}; st["cash"] = 0; st["updated"] = ts
         notify("Roman has died. Account hit zero. He will not come back.", important=True)
         return st
     # entries: the whole universe plus everything Roman found himself
@@ -298,7 +319,7 @@ def step(st, fetch, now, rng, titles_fn=lambda s: [], holdings_fn=lambda e: {}, 
         mm, mnote = memory_mult(st, sym)
         if mnote: boss["text"] += " | " + mnote
         team = 0.5 + meeting["support"] / 2 if meeting else 1.0     # less agreement = smaller bet
-        c2 = A.checker_risk(st, sym, price, boss["size_mult"] * vol_scale(q) * mm * team)
+        c2 = A.checker_risk(st, sym, price, boss["size_mult"] * vol_scale(q) * mm * team, now=now)
         if not c2["ok"]:
             log(st, f"{ts} {sym} passed research but blocked: {c2['note']}"); continue
         pl = XT.plan(sym, price, [x for x, _ in hist], XT.style_for(f, learned))
@@ -318,7 +339,7 @@ def step(st, fetch, now, rng, titles_fn=lambda s: [], holdings_fn=lambda e: {}, 
         for c in pool[:5]:        # best first, no coin flip: this trade exists to collect real-world data
             mm, mnote = memory_mult(st, c["sym"])
             calm = 1.0 if c["r2"].get("risk_on") else 0.5      # nervous market: half of the half-size
-            c2 = A.checker_risk(st, c["sym"], c["price"], C.EXPLORE_SIZE * vol_scale(c["q"]) * mm * calm)
+            c2 = A.checker_risk(st, c["sym"], c["price"], C.EXPLORE_SIZE * vol_scale(c["q"]) * mm * calm, now=now)
             if not c2["ok"]: daily_block = c2["note"]; continue
             f = L.feats(c["r1"], c["r2"], lead(c)) + ["explore"]
             pl = XT.plan(c["sym"], c["price"], [x for x, _ in live[c["sym"]]], "explore")

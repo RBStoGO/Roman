@@ -17,7 +17,7 @@ def get(url):
 
 def day(s): return dt.date.fromisoformat(s)
 
-def compare(gaap, tags):
+def compare(gaap, tags, today=None):
     """Newest reported value against the same-length period a year earlier."""
     rows = [x for t in tags for u in gaap.get(t, {}).get("units", {}).values() for x in u if x.get("form") in ("10-K", "10-Q")]
     if not rows: return None
@@ -25,7 +25,7 @@ def compare(gaap, tags):
     end = max(x["end"] for x in rows)
     now = min((x for x in rows if x["end"] == end), key=length)
     old = [x for x in rows if 350 <= (day(end) - day(x["end"])).days <= 380 and abs(length(x) - length(now)) <= 15]
-    if not old or (dt.date.today() - day(end)).days > 500: return None
+    if not old or ((today or dt.date.today()) - day(end)).days > 500: return None
     b = old[-1]["val"]
     return {"now": now["val"], "before": b, "end": end, "was": old[-1]["end"], "chg": round((now["val"] - b) / abs(b), 3) if b else None}
 
@@ -37,13 +37,13 @@ def fine_print(page):
             if f in s.lower() and f not in out: out[f] = s.strip()[:300]
     return out
 
-def read_company(cik, fetch=get):
+def read_company(cik, fetch=get, today=None):
     sub = json.loads(fetch(f"https://data.sec.gov/submissions/CIK{cik:010d}.json"))
     r = sub["filings"]["recent"]
     rows = [{"form": f, "date": d, "items": i, "url": f"https://www.sec.gov/Archives/edgar/data/{cik}/{a.replace('-', '')}/{p}"}
             for f, d, i, a, p in zip(r["form"], r["filingDate"], r["items"], r["accessionNumber"], r["primaryDocument"])]
     gaap = json.loads(fetch(f"https://data.sec.gov/api/xbrl/companyfacts/CIK{cik:010d}.json")).get("facts", {}).get("us-gaap", {})
-    facts = [{"label": k, **c} for k, t in FACTS.items() if (c := compare(gaap, t))]
+    facts = [{"label": k, **c} for k, t in FACTS.items() if (c := compare(gaap, t, today))]
     flags, main = [], next((x for x in rows if x["form"] in ("10-K", "10-Q")), None)
     if main:
         prev = next((x for x in rows if x["form"] == main["form"] and x["date"] < main["date"]), None)
@@ -56,14 +56,14 @@ def read_company(cik, fetch=get):
 def update(st, symbols, now, fetch=get):
     """Read ONE stock per heartbeat, oldest first; each stock is re-read once a day."""
     box = st.setdefault("filings", {})
-    syms = [s for s in dict.fromkeys(list(st.get("positions", {})) + list(symbols)) if not re.search(r"-USD|=|\^", s)][:40]
+    syms = [s for s in dict.fromkeys(list(st.get("positions", {})) + list(symbols)) if not re.search(r"-USD|=|\^", s)]
     stale = (now - dt.timedelta(hours=24)).isoformat()
     due = sorted((s for s in syms if box.get(s, {}).get("checked", "") < stale), key=lambda s: box.get(s, {}).get("checked", ""))
     if not due: return
     sym = due[0]
     try:
         ids = {x["ticker"]: x["cik_str"] for x in json.loads(fetch("https://www.sec.gov/files/company_tickers.json")).values()}
-        entry = read_company(ids[sym], fetch) if sym in ids else {"facts": [], "name": "No company filings (fund or unlisted)"}
+        entry = read_company(ids[sym], fetch, now.date()) if sym in ids else {"facts": [], "name": "No company filings (fund or unlisted)"}
     except Exception as e:
         entry = {**box.get(sym, {}), "problem": str(e)[:120]}
     else:

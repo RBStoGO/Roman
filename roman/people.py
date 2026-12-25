@@ -18,6 +18,7 @@ PEOPLE = {
 BUY = ("buys", "buying", "bought", "invests", "investing", "backs", "endorses", "praises", "boosts", "acquires", "adds", "bullish", "rally", "soars")
 SELL = ("sells", "selling", "sold", "dumps", "dumping", "cuts stake", "exits", "slams", "bans", "attacks", "warns", "probe", "bearish", "plunges", "tumbles")
 HOLD_DAYS = 5
+SCAN_MINUTES = 30   # headlines move slowly: searching every 5-minute heartbeat is wasteful and can get us rate-limited
 MIN_EVENTS, MIN_WIN, SEEN_CAP = 10, 0.55, 800
 
 def classify(title, p):
@@ -42,12 +43,15 @@ def scan_all(news_fn, people=None):
 def update(st, live, now, news_fn):
     """Each heartbeat: log new signals, then score the ones that are 5 days old."""
     P = st["people"]
-    seen = set(P["seen"])
-    for e in scan_all(news_fn, all_people(st)):
-        if e["id"] in seen or e["sym"] not in live: continue
-        seen.add(e["id"]); P["seen"].append(e["id"])
-        P["pending"].append({**e, "title": e["title"][:100], "t": now.isoformat(timespec="minutes"), "entry": live[e["sym"]][-1][0], "done": False})
-    P["seen"] = P["seen"][-SEEN_CAP:]
+    last = P.get("scan_at")
+    if not last or now - dt.datetime.fromisoformat(last) >= dt.timedelta(minutes=SCAN_MINUTES):
+        P["scan_at"] = now.isoformat(timespec="minutes")
+        seen = set(P["seen"])
+        for e in scan_all(news_fn, all_people(st)):
+            if e["id"] in seen or e["sym"] not in live: continue
+            seen.add(e["id"]); P["seen"].append(e["id"])
+            P["pending"].append({**e, "title": e["title"][:100], "t": now.isoformat(timespec="minutes"), "entry": live[e["sym"]][-1][0], "done": False})
+        P["seen"] = P["seen"][-SEEN_CAP:]
     keep = []
     for e in P["pending"]:
         age = (now - dt.datetime.fromisoformat(e["t"])).days
