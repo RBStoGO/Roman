@@ -1,7 +1,7 @@
 import json, os, random, datetime as dt
 from concurrent.futures import ThreadPoolExecutor
 from zoneinfo import ZoneInfo
-from . import traders as T, config as C, exits as XT, agents as A, data as D, signals as S, learn as L, discovery as X, people as P, llm as LLM, chat as CH, telegram as TG
+from . import traders as T, config as C, exits as XT, agents as A, data as D, signals as S, learn as L, discovery as X, people as P, llm as LLM, chat as CH, telegram as TG, scorecard as SC, journal as J, risk as RK, controls as CTL
 from .ideas import add_idea
 from .universe import UNIVERSE, all_symbols
 
@@ -15,9 +15,9 @@ def new_state():
             "people": {"pending": [], "track": {}, "seen": [], "scan_at": None},
             "brain": LLM.new_brain(), "lessons": "", "lessons_date": None, "tg_offset": 0,
             "signals": {}, "quant": {}, "ideas": [], "ideas_date": None, "heavy_at": None, "people_extra": {}, "people_date": None,
-            "lifetime": {"since": None, "closed": 0, "wins": 0, "pnl": 0.0, "by_sym": {}, "exits": {}}, "equity_daily": [], "day_start": {},
+            "lifetime": {"since": None, "closed": 0, "wins": 0, "pnl": 0.0, "win_sum": 0.0, "loss_sum": 0.0, "by_sym": {}, "exits": {}}, "equity_daily": [], "day_start": {},
             "topic_watch": {}, "topics": [], "topics_date": None, "proposals": [], "proposals_date": None, "proposal_seq": 0,
-            "desk": {"record": {}, "talk": []}, "errors": [], "data_health": {}, "seen_release": None, "daily": {}, "exit_rules": {}}
+            "desk": {"record": {}, "talk": []}, "errors": [], "data_health": {}, "seen_release": None, "daily": {}, "scorecard": {}, "journal": [], "ai_calls": [], "weekly": {}, "journal_summary": {}, "paused": False, "paused_at": None, "exit_rules": {}}
 
 def load():
     """A missing file = first ever run (start fresh). A file that exists but can't be read is NEVER replaced
@@ -29,7 +29,19 @@ def load():
     except Exception as e:
         raise RuntimeError(f"Roman's save file exists but could not be read ({e}). Stopping so nothing is wiped.")
     if not isinstance(saved, dict): raise RuntimeError("Roman's save file is not a valid save. Stopping so nothing is wiped.")
+    _backfill_win_sums(saved)
     return _merge(base, saved)
+
+def _backfill_win_sums(saved):
+    """Old saves kept win/loss counts but not the dollar sums. Rebuild them once from the closed trades still on file."""
+    lt = saved.get("lifetime")
+    closed = lt.get("closed") if isinstance(lt, dict) else 0
+    if not isinstance(closed, (int, float)) or closed <= 0 or "win_sum" in lt: return
+    trades = saved.get("trades")
+    sells = [t.get("pnl") for t in (trades if isinstance(trades, list) else [])
+             if isinstance(t, dict) and t.get("side") == "SELL" and isinstance(t.get("pnl"), (int, float))]
+    lt["win_sum"] = round(sum(p for p in sells if p > 0), 2)
+    lt["loss_sum"] = round(sum(p for p in sells if p <= 0), 2)
 
 def _merge(base, saved):
     """Fill in any new keys added by an update, even inside a partial old sub-section (e.g. lifetime, people)."""
@@ -46,16 +58,24 @@ def save(st):
     os.replace(tmp, STATE)
 
 def notify(msg, important=False):
+    """Print and send on every configured channel. Returns True if at least one channel took it,
+    False if every configured channel failed, and None if no channel is set or quiet mode skipped it."""
     print("NOTIFY:", msg)
-    if not important and C.NOTIFY != "all": return      # quiet mode: Roman doesn't talk unless it matters
+    if not important and C.NOTIFY != "all": return None      # quiet mode: Roman doesn't talk unless it matters
     tok, owner = os.environ.get("TELEGRAM_BOT_TOKEN"), os.environ.get("TELEGRAM_CHAT_ID")
-    if tok and owner: TG.send(tok, owner, "Roman: " + msg)
-    if C.NTFY_TOPIC:
+    tg_on, ntfy_on = bool(tok and owner), bool(C.NTFY_TOPIC)
+    if not (tg_on or ntfy_on): return None
+    sent = False
+    if tg_on and TG.send(tok, owner, "Roman: " + msg) is not False: sent = True
+    if ntfy_on:
         try:
             import requests
-            requests.post(f"https://ntfy.sh/{C.NTFY_TOPIC}", data=msg.encode(), headers={"Title": "Roman"}, timeout=10)
+            r = requests.post(f"https://ntfy.sh/{C.NTFY_TOPIC}", data=msg.encode(), headers={"Title": "Roman"}, timeout=10)
+            if r.status_code < 400: sent = True
+            else: print("notify failed: ntfy answered", r.status_code)
         except Exception as e:
             print("notify failed", e)
+    return sent
 
 # NYSE full-day holidays and 1pm early closes (from NYSE's published calendar). Add 2029 before it starts.
 HOLIDAYS = {dt.date.fromisoformat(d) for d in (
@@ -153,6 +173,8 @@ def record_close(st, sym, pnl, ts, p=None, why=None):
     Also keeps score of which kind of stop/target works for which kind of trade (shown on the dashboard)."""
     lt = st["lifetime"]
     lt["closed"] += 1; lt["wins"] += int(pnl > 0); lt["pnl"] = round(lt["pnl"] + pnl, 2)
+    if pnl > 0: lt["win_sum"] = round(lt.setdefault("win_sum", 0.0) + pnl, 2)
+    else: lt["loss_sum"] = round(lt.setdefault("loss_sum", 0.0) + pnl, 2)
     if p and p.get("kind") and why:
         e = lt.setdefault("exits", {}).setdefault(f"{p['kind']}|{p.get('style', 'standard')}",
                                                    {"n": 0, "w": 0, "pnl": 0.0, "stop": 0, "be": 0, "tp": 0, "time": 0})
@@ -235,6 +257,7 @@ def step(st, fetch, now, rng, titles_fn=lambda s: [], holdings_fn=lambda e: {}, 
                 T.score(st, closed.get("votes"), pnl > 0)
                 notify(f"Sold {sym} ({why}) {'gain' if pnl > 0 else 'loss'} ${pnl:,.2f}")
     manage_shadows(st, live, now)
+    J.update(st, {s: h[-1][0] for s, h in live.items() if h}, now)
     if ask_fn:
         for job in (LLM.lessons, LLM.ideas, LLM.discover_people, LLM.proposals):
             try: job(st, ask_fn, now)
@@ -260,6 +283,7 @@ def step(st, fetch, now, rng, titles_fn=lambda s: [], holdings_fn=lambda e: {}, 
     heavy = st.get("heavy_at") is None or (now - dt.datetime.fromisoformat(st["heavy_at"])).total_seconds() >= 1800
     sig, quant, cands, passed = {}, {}, [], 0
     taken = {s["sym"] for s in st["shadow"]}
+    paused = bool(st.get("paused"))
     for sym in candidates:
         bt = st["bt"].get(sym)
         if not bt: continue
@@ -280,9 +304,14 @@ def step(st, fetch, now, rng, titles_fn=lambda s: [], holdings_fn=lambda e: {}, 
         if not (r1["ok"] and r2["ok"] and c1["ok"]): continue
         passed += 1
         add_idea(st, ts, "trade", sym, f"passes all team checks. {r1['note']}")
-        if sym in taken or not can_trade or loss_hit: continue
+        if sym in taken or not can_trade: continue
+        if paused: continue
+        if loss_hit:
+            J.record_reject(st, sym, price, "today's 3% loss limit is hit, so no new buys until tomorrow", now, "loss_limit")
+            continue
         f = L.feats(r1, r2, st["watch"].get(sym, {}).get("leader", False))
         if not L.allowed(st, f):
+            J.record_reject(st, sym, price, f"past results vetoed these reasons (won {L.score(st, f):.0%} before)", now, "learn")
             log(st, f"{ts} {sym} vetoed: reasons {f} mostly lost before (score {L.score(st, f):.0%})")
             continue
         ai = None
@@ -292,7 +321,10 @@ def step(st, fetch, now, rng, titles_fn=lambda s: [], holdings_fn=lambda e: {}, 
                 ai = LLM.verdict(st, ask_fn, now, sym, packet, ai_budget)
             except Exception as e:
                 err(st, ts, "AI opinion (carried on without it)", e)
+        if ai:
+            J.record_ai(st, sym, price, ai["action"], ai["confidence"], ai.get("reason", ""), now)
         if ai and ai["action"] == "skip" and ai["confidence"] >= C.AI_VETO_CONFIDENCE:
+            J.record_reject(st, sym, price, f"AI veto ({ai['confidence']:.0%}): {ai['reason']}", now, "ai")
             log(st, f"{ts} {sym} AI veto ({ai['confidence']:.0%}): {ai['reason']}")
             continue
         if ai and ai["action"] == "buy": f = f + ["ai_yes"]
@@ -301,6 +333,7 @@ def step(st, fetch, now, rng, titles_fn=lambda s: [], holdings_fn=lambda e: {}, 
             st["shadow"].append(XT.attach({"sym": sym, "entry": price, "opened": ts, "feats": f, "votes": meeting["votes"]},
                                           XT.plan(sym, price, [x for x, _ in hist], XT.style_for(f, L.score(st, f)))))
             T.post(st, ts, meeting, "passed (tracking it)")
+            J.record_reject(st, sym, price, f"trading office voted no ({meeting['support']:.0%} support)", now, "office")
             log(st, f"{ts} {sym}: trading office voted no ({meeting['support']:.0%} support)")
             continue
         learned = L.score(st, f)
@@ -314,16 +347,19 @@ def step(st, fetch, now, rng, titles_fn=lambda s: [], holdings_fn=lambda e: {}, 
         if not heads:
             st["shadow"].append(XT.attach({"sym": sym, "entry": price, "opened": ts, "feats": f, "votes": meeting["votes"] if meeting else {}},
                                           XT.plan(sym, price, [x for x, _ in hist], XT.style_for(f, learned))))
+            J.record_reject(st, sym, price, f"coin toss said no ({pt:.0%} chance of buying); tracked as a control trade", now, "coin")
             log(st, f"{ts} weighted coin ({pt:.0%} heads) came up TAILS on {sym}: tracking it without money as a control trade. {boss['text']}")
             continue
         mm, mnote = memory_mult(st, sym)
         if mnote: boss["text"] += " | " + mnote
         team = 0.5 + meeting["support"] / 2 if meeting else 1.0     # less agreement = smaller bet
-        c2 = A.checker_risk(st, sym, price, boss["size_mult"] * vol_scale(q) * mm * team, now=now)
-        if not c2["ok"]:
-            log(st, f"{ts} {sym} passed research but blocked: {c2['note']}"); continue
         pl = XT.plan(sym, price, [x for x, _ in hist], XT.style_for(f, learned))
+        c2 = A.checker_risk(st, sym, price, boss["size_mult"] * vol_scale(q) * mm * team, now=now, plan=pl)
+        if not c2["ok"]:
+            J.record_reject(st, sym, price, f"risk check: {c2['note']}", now, "risk")
+            log(st, f"{ts} {sym} passed research but blocked: {c2['note']}"); continue
         A.trader_buy(st, sym, price, c2["spend"], ts, f, pl)
+        J.bought(st, sym, now)
         if meeting:
             st["positions"][sym]["votes"] = meeting["votes"]; T.post(st, ts, meeting, "BOUGHT")
         log(st, f"{ts} weighted coin ({pt:.0%} heads) HEADS: BUY {sym} @ {price:.2f} ({c2['note']}) | {XT.levels_text(pl)} :: {boss['text']}")
@@ -331,7 +367,7 @@ def step(st, fetch, now, rng, titles_fn=lambda s: [], holdings_fn=lambda e: {}, 
     # one-trade-a-day rule: no buy yet today (New York day) by noon -> take the best available trade (small, no coin flip)
     daily_block = ""
     bought_today = any(t["side"] == "BUY" and to_et(t["t"]).date().isoformat() == et_day for t in st["trades"])
-    if not bought_today and et.hour >= C.EXPLORE_HOUR_ET and not loss_hit and not st["dead"]:
+    if not bought_today and et.hour >= C.EXPLORE_HOUR_ET and not loss_hit and not paused and not st["dead"]:
         pool = [c for c in cands if explore_ok(c) and c["sym"] not in st["positions"]]
         lead = lambda c: st["watch"].get(c["sym"], {}).get("leader", False)
         pool.sort(key=lambda c: (c["soft"], L.score(st, L.feats(c["r1"], c["r2"], lead(c))), (c["q"] or {}).get("r60") or 0), reverse=True)
@@ -339,11 +375,15 @@ def step(st, fetch, now, rng, titles_fn=lambda s: [], holdings_fn=lambda e: {}, 
         for c in pool[:5]:        # best first, no coin flip: this trade exists to collect real-world data
             mm, mnote = memory_mult(st, c["sym"])
             calm = 1.0 if c["r2"].get("risk_on") else 0.5      # nervous market: half of the half-size
-            c2 = A.checker_risk(st, c["sym"], c["price"], C.EXPLORE_SIZE * vol_scale(c["q"]) * mm * calm, now=now)
-            if not c2["ok"]: daily_block = c2["note"]; continue
-            f = L.feats(c["r1"], c["r2"], lead(c)) + ["explore"]
             pl = XT.plan(c["sym"], c["price"], [x for x, _ in live[c["sym"]]], "explore")
+            c2 = A.checker_risk(st, c["sym"], c["price"], C.EXPLORE_SIZE * vol_scale(c["q"]) * mm * calm, now=now, plan=pl)
+            if not c2["ok"]:
+                daily_block = c2["note"]
+                J.record_reject(st, c["sym"], c["price"], f"risk check: {c2['note']}", now, "risk")
+                continue
+            f = L.feats(c["r1"], c["r2"], lead(c)) + ["explore"]
             A.trader_buy(st, c["sym"], c["price"], c2["spend"], ts, f, pl)
+            J.bought(st, c["sym"], now)
             m = T.meet(st, c["sym"], c["q"], [x for x, _ in live[c["sym"]]])
             if m:
                 st["positions"][c["sym"]]["votes"] = m["votes"]; T.post(st, ts, m, "BOUGHT (daily trade)")
@@ -352,7 +392,8 @@ def step(st, fetch, now, rng, titles_fn=lambda s: [], holdings_fn=lambda e: {}, 
             done = True; break
         if not done and not pool: daily_block = "nothing available passes the minimum safety rules"
     todays = [t for t in st["trades"] if t["side"] == "BUY" and to_et(t["t"]).date().isoformat() == et_day]
-    if todays: note = f"Bought {todays[-1]['sym']} today. Roman's daily trade is done."
+    if paused: note = "Buying is paused by you. Open trades still have their stops and targets."
+    elif todays: note = f"Bought {todays[-1]['sym']} today. Roman's daily trade is done."
     elif loss_hit: note = "Paused: today's 3% loss limit was hit, so no new buys until tomorrow (New York time)."
     elif et.hour < C.EXPLORE_HOUR_ET: note = f"No buy yet. If nothing better comes up, Roman takes the best available trade at {C.EXPLORE_HOUR_ET % 12 or 12} {'PM' if C.EXPLORE_HOUR_ET >= 12 else 'AM'} New York time."
     elif not cands: note = "Nothing tradable right now: no price data for anything that is open for trading."
@@ -365,16 +406,17 @@ def step(st, fetch, now, rng, titles_fn=lambda s: [], holdings_fn=lambda e: {}, 
         keep = list(dict.fromkeys(pick))[:10]
         st["charts"] = {s: {"close": [round(c, 2) for c, _ in live[s][-90:]], "vol": [int(v // 1000) for _, v in live[s][-90:]]} for s in keep if s in live}
     st["trades"] = st["trades"][-C.TRADES_KEPT:]
-    de = st["equity_daily"]; eqn = round(A.equity(st), 2)
-    if de and de[-1][0] == et_day: de[-1][1] = eqn
-    else: de.append([et_day, eqn])
-    st["equity_daily"] = de[-4000:]
+    SC.record(st, round(A.equity(st), 2), now)
+    st["scorecard"] = SC.summary(st)
+    J.weekly(st, notify, now)
+    st["journal_summary"] = {"journal": J.summary(st), "ai": J.ai_summary(st)}
     curve = st["equity_curve"]
     if not curve or (now - dt.datetime.fromisoformat(curve[-1][0])).total_seconds() >= 840:
         st["equity_curve"] = (curve + [[ts, round(A.equity(st), 2)]])[-800:]
     st["log"] = [str(x)[:700] for x in st["log"][-40:]]       # also trims logs saved by older versions
     st["exit_rules"] = {"profiles": C.EXIT_PROFILES, "explore": {"sl_scale": C.EXPLORE_SL_SCALE, "rr": C.EXPLORE_RR}, "conviction": {"rr_bonus": C.CONVICTION_RR_BONUS},
-                         "limits": {"max_positions": C.MAX_POSITIONS, "max_exposure": C.MAX_EXPOSURE}}
+                         "limits": {"max_positions": C.MAX_POSITIONS, "max_exposure": C.MAX_EXPOSURE, "max_theme_exposure": C.MAX_THEME_EXPOSURE, "max_theme_risk": C.MAX_THEME_RISK},
+                         "themes": RK.usage(st)}
     st["updated"] = ts
     return st
 
@@ -403,12 +445,21 @@ def main():
     tok = os.environ.get("TELEGRAM_BOT_TOKEN")
     if not tok: print("TELEGRAM: no bot token found (secret TELEGRAM_BOT_TOKEN missing or not passed in roman.yml)")
     if tok:
-        TG.poll(st, tok, os.environ.get("TELEGRAM_CHAT_ID", ""), lambda q: CH.chat_reply(st, LLM.ask, now, q))
+        def on_message(q):
+            reply = CTL.handle_text(st, q, now)
+            return reply if reply is not None else CH.chat_reply(st, LLM.ask, now, q)
+        def on_button(data):
+            return CTL.apply(st, data, now)
+        TG.poll(st, tok, os.environ.get("TELEGRAM_CHAT_ID", ""), on_message, on_button)
+    if isinstance(st.get("exit_rules"), dict):
+        st["exit_rules"]["themes"] = RK.usage(st)      # Telegram controls may have closed positions above
     from . import filings as F
     F.update(st, all_symbols(), now)
     F.record_and_alert(st, now, notify)
     try: G.scoreboard(st, D.history("SPY", "5d")[-1][0], today)
     except Exception as e: print("scoreboard failed", e)
+    st["scorecard"] = SC.summary(st)
+    st["journal_summary"] = {"journal": J.summary(st), "ai": J.ai_summary(st)}
     st["brain_status"] = LLM.status(st)
     st["data_health"] = dict(D.STATS)
     check_release(st)

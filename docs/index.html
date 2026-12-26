@@ -56,6 +56,13 @@ main{padding:16px 16px 44px;max-width:1500px;margin:0 auto}
 .kpi .v{font-size:23px;font-weight:680;margin-top:2px;letter-spacing:-.02em;line-height:1.2}
 .bench{display:flex;flex-wrap:wrap;gap:6px;align-items:center;font-size:12px;color:var(--mut);margin:0 2px 10px}
 .bench .pill{display:inline-flex;gap:6px;align-items:center;padding:3px 10px;border-radius:999px;background:rgba(255,255,255,.04);border:1px solid var(--line)}
+.sc{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:10px}
+.sc>div{padding:10px 12px;border:1px solid var(--line);border-radius:12px;background:rgba(255,255,255,.025);min-width:0}
+.sc small{display:block;color:var(--mut);font-size:10px;text-transform:uppercase;letter-spacing:.08em;font-weight:600;margin-bottom:3px}
+.sc b{display:block;font-size:19px;font-weight:680;letter-spacing:-.01em;line-height:1.25}
+.sc .sub{display:block;color:var(--mut);font-size:11px;margin-top:2px;line-height:1.35}
+.jweekly{margin-top:10px;padding-top:10px;border-top:1px solid var(--line);font-size:12.5px;line-height:1.6;white-space:pre-wrap;overflow-wrap:anywhere;color:#b9c4d2}
+.jweekly b{color:var(--text)}
 .grid{display:grid;gap:14px;grid-template-columns:minmax(0,1.9fr) minmax(0,1fr);align-items:start}
 @media(max-width:1000px){.grid{grid-template-columns:1fr}}
 .card{background:linear-gradient(180deg,var(--panel),var(--panel2));border:1px solid var(--line);border-radius:var(--r);padding:14px 16px;box-shadow:var(--sh);-webkit-backdrop-filter:var(--glass);backdrop-filter:var(--glass);opacity:0;transform:translateY(8px);animation:in .45s forwards;overflow:hidden;min-width:0}
@@ -229,6 +236,8 @@ html,body{overflow-anchor:none}
   <div class="bench" data-tab="home" id="bench"></div>
   <div class="hint" data-tab="home">Swipe sideways to see every chart &rarr;</div><div data-tab="home" class="strip" id="strip"></div>
   <div class="grid">
+    <!-- Daily scorecard -->
+    <section data-tab="home" class="card full"><h2>Daily scorecard <span class="subnote mut" id="scNote"></span></h2><div class="sc" id="scorecard"></div></section>
     <section data-tab="home" class="card full"><h2>Today's trade <span id="dailyBadge"></span></h2><div id="daily"></div></section>
     <section data-tab="home" class="card"><h2>Live chart<span class="tfs" id="tfs"></span></h2>
       <div class="symhead"><b id="selSym" style="font-size:18px">-</b><span class="p num" id="selPx">-</span><span class="num" id="selChg"></span><span class="chip" id="feedChip">static data</span></div>
@@ -247,6 +256,7 @@ html,body{overflow-anchor:none}
     <section data-tab="office" class="card"><h2>Who is doing what</h2><div id="ofcRows"></div></section>
     <section data-tab="office" class="card"><h2>Trading office chat</h2><div class="log" id="teamTalk"></div><h3>File on the desk</h3><div id="ofcCase"></div><h3>What happened lately</h3><div class="log" id="ofcLog"></div></section>
     <!-- Roman -->
+    <section data-tab="roman" class="card full"><h2>Decision journal <span class="subnote mut">buys Roman turned down, and what the stock did 5 days later</span></h2><div class="sc" id="jSummary"></div><div class="log" id="jList" style="max-height:300px;margin-top:10px"></div><div class="jweekly" id="jWeekly"></div></section>
     <section data-tab="roman" class="card"><h2>Roman's own ideas <span class="subnote mut">he acts on these himself, no approval</span></h2><div class="feed scroll" id="ideas" style="max-height:300px"></div></section>
     <section data-tab="roman" class="card"><h2>Roman's requests <span class="subnote mut">he asks first before big changes</span></h2><div class="props scroll" id="props" style="max-height:340px"></div></section>
     <section data-tab="roman" class="card full"><h2>Stops and targets <span class="subnote mut">what works for which trade</span></h2><div class="log" id="exitRules"></div><div class="tw" style="margin-top:8px"><table id="exitStats"></table></div></section>
@@ -454,14 +464,19 @@ function renderPos(){const ps=Object.entries(S.positions);$("pos").innerHTML=ps.
   $("trades").innerHTML=S.trades.length?S.trades.slice(-8).reverse().map(t=>`<tr><td class="mut">${esc(t.t.slice(5,16).replace("T"," "))}</td><td><span class="badge ${t.side==="BUY"?"b-trade":""}" style="${t.side==="SELL"?"background:#3a2a1d":""}">${t.side}</span></td><td><b>${esc(t.sym)}</b></td><td class="num">${t.price.toFixed(2)}</td><td class="num ${cls(t.pnl)}">${t.pnl!==undefined?money(t.pnl):""}</td></tr>`).join(""):`<tr><td colspan="5" class="empty">No trades yet.</td></tr>`}
 function renderHeat(){const gs=S.groups||[];$("heat").innerHTML=gs.length?gs.map(g=>{const k=Math.max(-1,Math.min(1,g.ret60/.15)),c=k>=0?`rgba(38,208,124,${.15+k*.55})`:`rgba(255,84,112,${.15-k*.55})`;return`<div class="tile" style="background:${c}">${esc(g.etf)}<small>${pct(g.ret60,1)} · vol ${g.vol_trend.toFixed(2)}x</small></div>`}).join(""):`<span class="mut">Roman ranks the market's groups once a day. Waiting for the first scan.</span>`}
 function renderIdeas(){const it=(S.ideas||[]).slice().reverse();$("ideas").innerHTML=it.length?it.map(i=>`<div><span class="badge b-${i.k}">${i.k==="found"?"FOUND":i.k==="trade"?"TRADE IDEA":"AI IDEA"}</span> <b>${esc(i.s)}</b> <small>${esc(i.t.slice(5,16).replace("T"," "))}</small><br>${esc(i.x)}</div>`).join(""):`<span class="mut">Roman posts what he finds here, without asking you.</span>`}
-function renderDaily(){const d=S.daily||{};if(!d.note){$("daily").innerHTML='<span class="mut">Waiting for Roman\'s next check.</span>';$("dailyBadge").innerHTML="";return}
-  $("dailyBadge").innerHTML=`<span class="badge ${d.bought?"b-trade":"b-found"}">${d.bought?"DONE":"WAITING"}</span>`;
+function renderDaily(){const d=S.daily||{},paused=!!S.paused;if(!d.note){$("daily").innerHTML='<span class="mut">Waiting for Roman\'s next check.</span>';$("dailyBadge").innerHTML=paused?'<span class="badge b-major">PAUSED</span>':"";return}
+  $("dailyBadge").innerHTML=paused?'<span class="badge b-major">PAUSED</span>':`<span class="badge ${d.bought?"b-trade":"b-found"}">${d.bought?"DONE":"WAITING"}</span>`;
+  const note=paused&&!/paused/i.test(d.note)?("Buying is paused by you. "+d.note):d.note;
   const top=(d.top||[]).map(t=>`<tr><td><b>${esc(t.s)}</b></td><td class="num">${esc(t.soft)}/5</td><td class="${t.blocked?"dn":"up"}">${t.blocked?esc(t.blocked):"allowed"}</td></tr>`).join("");
-  $("daily").innerHTML=`<div>${esc(d.note)}</div><div class="mut" style="font-size:12px;margin:6px 0">${esc(d.options||0)} things open for trading right now, ${esc(d.passed_all||0)} passed every normal check.</div>`+(top&&!d.bought?`<div class="tw"><table><tr><th>Best options</th><th>Score</th><th>Daily trade</th></tr>${top}</table></div>`:"")}
+  $("daily").innerHTML=`<div>${esc(note)}</div><div class="mut" style="font-size:12px;margin:6px 0">${esc(d.options||0)} things open for trading right now, ${esc(d.passed_all||0)} passed every normal check.</div>`+(top&&!d.bought?`<div class="tw"><table><tr><th>Best options</th><th>Score</th><th>Daily trade</th></tr>${top}</table></div>`:"")}
 function renderExits(){const R=(S.exit_rules||{}),pr=R.profiles||{},nm={stock:"Stocks",crypto:"Crypto",future:"Futures"};
   const lines=Object.entries(pr).map(([k,v])=>`${nm[k]||k}: stop ${v.sl_dm} typical daily moves below entry (never tighter than ${(v.sl_min*100).toFixed(1)}% or wider than ${(v.sl_max*100).toFixed(0)}%), target ${v.rr}x the risk`+(v.be_r?`, stop moves to break-even once up ${v.be_r}x the risk`:`, no break-even move (it whips around too much)`));
   if(R.explore)lines.push(`Daily no-coin-flip trade: stop ${Math.round((1-R.explore.sl_scale)*100)}% tighter, target only ${R.explore.rr}x the risk (take the money sooner)`);
   if(R.conviction)lines.push(`Trades with proven reasons: target ${R.conviction.rr_bonus} further out (let the good ones run)`);
+  const LM=R.limits||{};
+  if(LM.max_theme_exposure!=null||LM.max_theme_risk!=null)lines.push(`Shared risk limits: at most ${Math.round((LM.max_theme_exposure??0.25)*100)}% of the account in one sector or theme, and at most ${((LM.max_theme_risk??0.04)*100).toFixed(1)}% at risk there (measured from entry to stop)`);
+  const TH=R.themes||{},thk=Object.keys(TH);
+  if(thk.length)lines.push("Now by sector or theme: "+thk.map(k=>`${k} ${(TH[k].exposure*100).toFixed(1)}% invested, ${(TH[k].risk*100).toFixed(1)}% at risk`).join("; "));
   $("exitRules").textContent=lines.length?lines.join("\n"):"Waiting for Roman's next check.";
   const ex=(S.lifetime||{}).exits||{},rows=Object.entries(ex).sort((a,b)=>b[1].n-a[1].n);
   $("exitStats").innerHTML=rows.length?`<tr><th>Trade type</th><th>Closed</th><th>Won</th><th>P/L</th><th>Stopped</th><th>Break-even</th><th>Target hit</th><th>Timed out</th></tr>`+rows.map(([k,e])=>`<tr><td><b>${esc(k.replace("|"," / "))}</b></td><td class="num">${e.n}</td><td class="num">${Math.round(100*e.w/e.n)}%</td><td class="num ${cls(e.pnl)}">${money(e.pnl)}</td><td class="num">${e.stop}</td><td class="num">${e.be}</td><td class="num">${e.tp}</td><td class="num">${e.time}</td></tr>`).join(""):`<tr><td class="empty">No finished trades with stops yet. Once Roman has closed a few, this shows which kind of stop and target is paying off for which kind of trade.</td></tr>`}
@@ -475,7 +490,7 @@ function renderText(){const ex=S.experiment||{},row=(n,e)=>e?`${n}: ${e.n} trade
   $("log").textContent=(S.lessons?"LESSONS ROMAN WROTE FOR HIMSELF:\n"+S.lessons+"\n\n----\n\n":"")+S.log.slice().reverse().slice(0,25).join("\n\n");
   const bs=S.brain_status;$("brain").textContent=bs&&bs.providers.length?"Roman's AI: "+bs.providers.join(", ")+" (calls today: "+Object.entries(bs.used_today).map(([k,v])=>k+" "+v).join(", ")+")":"Roman's AI: not connected yet (he runs on rules)"}
 function render(){if(!S)return;if(!sel){sel=Object.keys(S.positions)[0]||watchSyms()[0]||"AAPL";renderTfs()}
-  renderKPIs();renderDaily();renderStrip();renderWatch();renderTape();renderQuant();renderPos();renderHeat();renderFilings();renderBench();renderIdeas();renderProps();renderErrors();renderExits();renderMetrics();try{teamPanel()}catch(e){}try{ofcData()}catch(e){console.error("office",e)}renderText();
+  renderKPIs();renderDaily();renderStrip();renderWatch();renderTape();renderQuant();renderPos();renderHeat();renderFilings();renderBench();renderScorecard();renderJournal();renderIdeas();renderProps();renderErrors();renderExits();renderMetrics();try{teamPanel()}catch(e){}try{ofcData()}catch(e){console.error("office",e)}renderText();
   drawEq(eqChart._first===undefined);eqChart._first=1;renderMemory();
   drawMain(mainChart._first===undefined);mainChart._first=1;tick();
   if(lastTrades!==null&&S.trades.length>lastTrades){const t=S.trades[S.trades.length-1];hapticBurst(t.side==="BUY"?2:3);beep(t.side==="BUY"?[[660,.12],[880,.18]]:t.pnl>0?[[880,.12],[1175,.2]]:[[330,.2],[247,.25]])}
@@ -677,6 +692,19 @@ async function decide(p,dec){if(PENDING.has(p.id)||LOCALDEC[p.id])return;const u
 function renderErrors(){const e=(S.errors||[]).slice().reverse();$("errs").textContent=e.length?e.slice(0,40).map(x=>`${x.t.slice(5,16).replace("T"," ")} · ${x.w} · ${x.m}${x.n>1?"  (x"+x.n+")":""}`).join("\n"):"No errors. All good.";
   const d=S.data_health||{},tot=Object.values(d).reduce((a,b)=>a+b,0);$("dh").textContent=tot?`Price sources used since the last restart: main ${d.yfinance||0}, backup Yahoo ${d.yahoo_direct||0}, backup Stooq ${d.stooq||0}, all failed ${d.failed||0}`:""}
 function renderBench(){const b=S.bench,p=v=>(v>=0?"+":"")+(v*100).toFixed(2)+"%",c=v=>v>=0?"up":"dn";$("bench").innerHTML=b?`<span>Roman vs S&amp;P 500 since ${esc(b.since)}</span><span class="pill">Roman <b class="num ${c(b.roman)}">${p(b.roman)}</b></span><span class="pill">S&amp;P 500 (SPY) <b class="num ${c(b.spy)}">${p(b.spy)}</b></span><span class="pill">${b.roman>=b.spy?"Roman is ahead":"S&P is ahead"}</span>`:""}
+function renderScorecard(){const d=S.scorecard||{},roman=d.roman,spy=d.spy,edge=d.edge;const rel=roman!=null&&spy!=null?`S&amp;P 500 ${pct(spy)} · ${edge>=0?"ahead":"behind"} ${Math.abs(edge*100).toFixed(2)} pp`:"waiting for S&P data";const cells=[["Return vs S&amp;P 500",`<b class="num ${cls(roman)}">${pct(roman)}</b>`,rel],["Fall from peak",`<b class="num ${cls(d.from_peak)}">${d.from_peak==null?"-":(d.from_peak*100).toFixed(2)+"%"}</b>`,d.peak?`peak ${money(d.peak,0)}`:null],["Win rate",`<b class="num">${d.win_rate==null?"-":Math.round(d.win_rate*100)+"%"}</b>`,d.closed?`${d.wins} of ${d.closed} closed trade${d.closed===1?"":"s"}`:"no closed trades yet"],["Average win",`<b class="num up">${d.avg_win==null?"-":money(d.avg_win)}</b>`,"per winning trade"],["Average loss",`<b class="num dn">${d.avg_loss==null?"-":money(d.avg_loss)}</b>`,"per losing trade"]];
+  $("scorecard").innerHTML=cells.map(([t,v,s])=>`<div><small>${t}</small>${v}${s?`<span class="sub">${s}</span>`:""}</div>`).join("");
+  const bits=[];if(d.days)bits.push(`${d.days} daily snapshot${d.days===1?"":"s"}`);if(d.as_of)bits.push(`latest ${esc(d.as_of)}`);if(d.since&&spy!=null)bits.push(`vs S&P since ${esc(d.since)}`);$("scNote").textContent=bits.join(" · ")}
+function renderJournal(){const d=S.journal_summary||{},j=d.journal||{},a=d.ai||{},hi=a.high||{};
+  const cells=[["Rejected buys",`<b class="num">${j.total?j.total:"-"}</b>`,j.total?`${j.scored} with results · ${j.pending} waiting`:"none yet"],
+    ["Rejected stocks, 5 days later",`<b class="num ${cls(j.avg_ret)}">${j.avg_ret==null?"-":pct(j.avg_ret)}</b>`,j.scored?`${j.rose} rose, ${j.fell} fell`:"no results yet"],
+    ["AI was right",`<b class="num">${a.accuracy==null?"-":Math.round(a.accuracy*100)+"%"}</b>`,a.total?`${a.correct} of ${a.total} calls with results`:"no scored AI calls yet"],
+    ["AI said it was sure",`<b class="num">${a.avg_confidence==null?"-":Math.round(a.avg_confidence*100)+"%"}</b>`,hi.n?`80%+ sure: right ${hi.correct} of ${hi.n}`:(a.total?"no 80%+ calls scored yet":"waiting for results")]];
+  $("jSummary").innerHTML=cells.map(([t,v,s])=>`<div><small>${t}</small>${v}${s?`<span class="sub">${s}</span>`:""}</div>`).join("");
+  const rows=(Array.isArray(S.journal)?S.journal.filter(e=>e&&typeof e==="object"):[]).slice(-8).reverse();
+  $("jList").textContent=rows.length?rows.map(e=>{const day=String(e.t||"").slice(0,10),res=e.done&&typeof e.ret==="number"?`${pct(e.ret)} 5 days later`:"waiting for its 5-day result";return `${day} · ${e.sym} · ${e.why} · ${res}`}).join("\n"):"No rejected buys yet. When Roman turns a stock down, it goes here with the reason and what the stock did next.";
+  const wk=S.weekly&&typeof S.weekly==="object"?S.weekly:null;
+  $("jWeekly").innerHTML=wk&&wk.text?`<b>Last weekly report</b> <span class="mut">(${esc(String(wk.t||"").slice(0,10))})</span><br>${esc(wk.text)}`:'<span class="mut">No weekly report yet. Roman sends one each week after Monday 9am New York time.</span>'}
 function renderFilings(){const F=Object.entries(S.filings||{}),big=v=>{const a=Math.abs(v);return a>=1e9?(v/1e9).toFixed(1)+"B":a>=1e6?(v/1e6).toFixed(1)+"M":(+v).toFixed(2)},
   link=(u,t)=>`<a href="${esc(u)}" target="_blank" rel="noopener" style="color:inherit;text-decoration:underline">${esc(t)}</a>`,box=$("filings"),open=[...box.querySelectorAll("details[open]")].map(d=>d.dataset.s);
   const open_={},tally=[[0,0,0],[0,0,0]];(S.trades||[]).forEach(t=>{if(t.side==="BUY"){if(t.filing_warnings)open_[t.sym]=t.filing_warnings.length?0:1}else if(t.sym in open_){const g=tally[open_[t.sym]];g[0]++;g[1]+=t.pnl>0;g[2]+=t.pnl;delete open_[t.sym]}});

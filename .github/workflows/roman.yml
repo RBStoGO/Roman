@@ -3,6 +3,11 @@ on:
   schedule:
     - cron: "*/5 * * * *"
   workflow_dispatch:
+    inputs:
+      restore_date:
+        description: "Restore docs/state.json from backups/state-YYYY-MM-DD.json before the run (leave empty for a normal run)"
+        required: false
+        default: ""
 permissions:
   contents: write
 concurrency:
@@ -21,6 +26,13 @@ jobs:
       - run: pip install -r requirements.txt pytest
       - name: Run tests
         run: python -m pytest -q
+      - name: Restore a state backup (manual only)
+        if: github.event_name == 'workflow_dispatch' && github.event.inputs.restore_date != ''
+        env:
+          RESTORE_DATE: ${{ github.event.inputs.restore_date }}
+        run: python -m roman.backup restore "$RESTORE_DATE"
+      - name: Daily state backup
+        run: python -m roman.backup save
       - run: python -m roman.run
         env:
           NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
@@ -34,16 +46,21 @@ jobs:
           ROMAN_START_CASH: ${{ vars.ROMAN_START_CASH }}
           ROMAN_STOCK_HOURS: ${{ vars.ROMAN_STOCK_HOURS }}
           ROMAN_NOTIFY: ${{ vars.ROMAN_NOTIFY }}
-      - name: Save Roman's state
+      - name: Save Roman's state and backups
         run: |
           git config user.name "roman"
           git config user.email "roman@users.noreply.github.com"
           cp docs/state.json /tmp/state.json
+          rm -rf /tmp/roman-backups && mkdir -p /tmp/roman-backups
+          if [ -d backups ]; then cp -r backups/. /tmp/roman-backups/; fi
           for i in 1 2 3 4 5; do
             git fetch origin main
             git reset --hard origin/main
             cp /tmp/state.json docs/state.json
+            rm -rf backups
+            if [ -n "$(ls -A /tmp/roman-backups)" ]; then mkdir -p backups; cp -r /tmp/roman-backups/. backups/; fi
             git add docs/state.json
+            if [ -d backups ]; then git add backups; fi
             git diff --cached --quiet && exit 0
             git commit -m "heartbeat"
             git push origin HEAD:main && exit 0

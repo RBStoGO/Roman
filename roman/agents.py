@@ -1,6 +1,6 @@
 import datetime as dt
 """Roman's team: 2 researchers, 2 checkers, a boss who reads their reports, and 1 trader."""
-from . import config as C, signals as S, data as D
+from . import config as C, signals as S, data as D, risk as RK
 from .universe import UNIVERSE
 
 def ret(closes, n):
@@ -85,7 +85,7 @@ def equity(state):
     return state["cash"] + sum(p["qty"] * p["last"] for p in state["positions"].values())
 
 # ---- Checker 2: risk and life (the coin flip itself happens in run.py so tails can become learning trades)
-def checker_risk(state, sym, price, size_mult=1.0, now=None):
+def checker_risk(state, sym, price, size_mult=1.0, now=None, plan=None):
     from .guard import earnings_soon
     now = now or dt.datetime.now(dt.timezone.utc).replace(tzinfo=None)     # the heartbeat's clock (or real time when called alone)
     when = earnings_soon(state, sym, now.date().isoformat())
@@ -102,8 +102,11 @@ def checker_risk(state, sym, price, size_mult=1.0, now=None):
     spend = eq * C.POSITION_PCT * size_mult
     invested = sum(p["qty"] * p["last"] for p in state["positions"].values())
     if eq > 0 and (invested + spend) / eq > C.MAX_EXPOSURE: return {"agent": "C2 risk", "ok": False, "note": "exposure cap (60% invested)"}
+    theme = RK.theme_of(state, sym)
+    why = RK.check_limits(state, sym, price, spend, plan)
+    if why: return {"agent": "C2 risk", "ok": False, "note": why, "theme": theme}
     if state["cash"] < spend: return {"agent": "C2 risk", "ok": False, "note": "not enough cash"}
-    return {"agent": "C2 risk", "ok": True, "note": f"size ${spend:,.0f}", "spend": spend}
+    return {"agent": "C2 risk", "ok": True, "note": f"size ${spend:,.0f}", "spend": spend, "theme": theme}
 
 # ---- Boss: reads all four reports, sets the size from what Roman has learned
 def boss_brief(sym, reports, learned):

@@ -30,7 +30,6 @@ def test_checker_history_rejects_few_trades():
 def test_checker_history_double_flip():
     rets = [0.05] * 40
     assert A.checker_history(rets, random.Random(1))["ok"]
-    assert not A.checker_history([0.05] * 39 + [-0.2] * 0 + [-0.01] * 0 + [0.05], random.Random(1)) or True
     bad = [-0.02] * 20 + [0.2] * 20  # positive avg, but a loss can come up
     wins = sum(A.checker_history(bad, random.Random(s))["ok"] for s in range(200))
     assert 0 < wins < 200
@@ -649,6 +648,7 @@ def test_roman_searches_news_and_adds_real_stocks_himself():
     assert list(st["topic_watch"]) == ["URA"]                       # fake symbol, junk and already-known all rejected
     assert seen == ["uranium miners", "GLP-1 drug makers"]            # the junk topic never reached the search
     assert "found by searching the news" in st["topic_watch"]["URA"]["reason"]
+    assert st["topic_watch"]["URA"]["theme"] == "uranium miners"
     LLM.research_topics(st, ask, NOW, news, lambda s: True)           # once a day
     assert len(seen) == 2
 
@@ -924,3 +924,678 @@ def test_cooldown_after_stop_loss():
     st["trades"] = [{"sym": "AAPL", "side": "SELL", "why": "stop loss", "t": dt.datetime.now(dt.timezone.utc).isoformat()[:16]}]
     assert "cooling" in A.checker_risk(st, "AAPL", 100)["note"]
     assert A.checker_risk(st, "MSFT", 100)["ok"]
+
+
+# ---------- replay lab ----------
+from roman import replay as RP
+
+def _replay_flat(n, price=100.0):
+    out = []
+    for i in range(n):
+        day = (dt.date(2024, 1, 1) + dt.timedelta(days=i)).isoformat()
+        out.append([day, price, price * 1.002, price * 0.998, price, 1_000_000.0])
+    return out
+
+def _replay_ohlc(hist):
+    out, prev = [], hist[0][0]
+    for i, (c, v) in enumerate(hist):
+        day = (dt.date(2020, 1, 1) + dt.timedelta(days=i)).isoformat()
+        o = prev
+        out.append([day, o, max(o, c) * 1.004, min(o, c) * 0.996, c, v])
+        prev = c
+    return out
+
+def _replay_once(i=200):
+    return lambda closes, vols, j: j == i
+
+def _replay_stop_trade(second_bar, **kw):
+    bars = _replay_flat(206)
+    bars[202][1:5] = list(second_bar)
+    opts = {"fee": 0, "slip": 0, "max_hold": 5, "be_r": "off", "entry_fn": _replay_once(200)}
+    opts.update(kw)
+    out = RP.simulate_symbol("AAPL", bars, RP.Rules(**opts))
+    assert len(out) == 1
+    return out[0]
+
+def test_replay_charges_fees_and_worse_fills():
+    bars = _replay_flat(204)
+    rules = RP.Rules(fee=0.001, slip=0.001, max_hold=3, entry_fn=_replay_once(200))
+    t = RP.simulate_symbol("AAPL", bars, rules)[0]
+    assert t["reason"] == "time exit" and t["days"] == 3 and t["gap"] is False
+    buy, sell = 100 * 1.001, 100 * 0.999
+    want = sell * (1 - 0.001) / (buy * (1 + 0.001)) - 1
+    assert t["entry"] == pytest.approx(buy, abs=1e-4) and t["ret"] == pytest.approx(want, abs=1e-5)
+    free = RP.Rules(fee=0, slip=0, max_hold=3, entry_fn=_replay_once(200))
+    assert RP.simulate_symbol("AAPL", bars, free)[0]["ret"] == pytest.approx(0, abs=1e-9)
+
+def test_replay_gap_down_exit_fills_at_open_and_worse_fill_hurts():
+    gap = _replay_stop_trade((85, 88, 84, 86))
+    assert gap["gap"] is True and gap["reason"] == "stop loss" and gap["exit"] == pytest.approx(85)
+    assert gap["ret"] == pytest.approx(-0.15, abs=1e-5)      # not at the 92 stop: the open was 85
+    normal = _replay_stop_trade((95, 96, 91.5, 94))
+    assert normal["gap"] is False and normal["exit"] == pytest.approx(92) and normal["ret"] == pytest.approx(-0.08, abs=1e-5)
+    slipped = _replay_stop_trade((85, 88, 84, 86), slip=0.002)
+    assert slipped["gap"] is True and slipped["exit"] == pytest.approx(85 * 0.998)
+    assert slipped["ret"] < gap["ret"]
+
+def test_replay_target_gap_and_stop_priority():
+    hit = _replay_stop_trade((100, 117, 99, 116))
+    assert hit["reason"] == "take profit" and hit["exit"] == pytest.approx(116) and hit["ret"] == pytest.approx(0.16, abs=1e-5)
+    both = _replay_stop_trade((100, 120, 91, 100))            # stop and target both touched: stop wins
+    assert both["reason"] == "stop loss" and both["exit"] == pytest.approx(92)
+    gap_up = _replay_stop_trade((120, 121, 119, 120))
+    assert gap_up["reason"] == "take profit" and gap_up["exit"] == pytest.approx(120) and gap_up["ret"] == pytest.approx(0.20, abs=1e-5)
+
+def test_replay_break_even_rule_can_be_tested():
+    def run(be):
+        bars = _replay_flat(206)
+        bars[202][1:5] = [100, 106, 99, 105]        # close 105 is above 0.5R (104), so the stop moves to break-even
+        bars[203][1:5] = [103, 103.5, 99.5, 98]     # dips through break-even
+        bars[204][1:5] = [98, 98.5, 94, 95]
+        bars[205][1:5] = [95, 95.5, 94, 94]
+        rules = RP.Rules(fee=0, slip=0, max_hold=5, be_r=be, trail_dm=0, entry_fn=_replay_once(200))
+        return RP.simulate_symbol("AAPL", bars, rules)[0]
+    on, off = run(0.5), run("off")
+    assert on["reason"] == "breakeven stop" and on["exit"] == pytest.approx(100) and on["ret"] == pytest.approx(0, abs=1e-6)
+    assert off["reason"] == "time exit" and off["ret"] < -0.05
+
+def test_replay_trailing_stop_rule_lifts_the_stop():
+    def run(trail):
+        bars = []
+        for i in range(200):
+            c = 101.0 if i % 2 else 100.0         # a 1% typical daily move
+            bars.append([(dt.date(2024, 1, 1) + dt.timedelta(days=i)).isoformat(), c, c + 0.2, c - 0.2, c, 1_000_000.0])
+        extra = [(100, 100.5, 99.5, 100), (100, 100.4, 99.5, 100), (100, 104.5, 99.5, 104),
+                 (103, 103.5, 101, 101.5), (101, 101.2, 100.8, 101), (101, 101.2, 100.8, 101)]
+        for j, (o, h, l, c) in enumerate(extra):
+            bars.append([(dt.date(2024, 1, 1) + dt.timedelta(days=200 + j)).isoformat(), o, h, l, c, 1_000_000.0])
+        rules = RP.Rules(fee=0, slip=0, max_hold=5, be_r="off", trail_dm=trail, entry_fn=_replay_once(200))
+        return RP.simulate_symbol("AAPL", bars, rules)[0]
+    on, off = run(2.0), run(0.0)
+    assert on["reason"] == "trailing stop" and on["ret"] > 0.015
+    assert off["reason"] == "time exit" and off["ret"] == pytest.approx(0.01, abs=1e-4)
+    assert on["ret"] > off["ret"]
+
+def test_replay_random_entries_and_baseline():
+    hist = {"AAA": _replay_ohlc(uptrend(3000, 0.0008, seed=11, noise=0.008)),
+            "BBB": _replay_ohlc(uptrend(3000, 0.0007, seed=12, noise=0.009))}
+    res = RP.run_lab(hist, baseline_runs=25, seed=5)
+    assert res["stats"]["n"] > 0 and res["symbols"] == 2
+    b = res["baseline"]
+    assert b["runs"] == 25 and 0 <= b["beat_pct"] <= 100
+    assert b["edge"] == pytest.approx(res["stats"]["avg"] - b["avg"], abs=2e-6)
+    assert RP.run_lab(hist, baseline_runs=25, seed=5)["baseline"] == b       # repeatable with the same seed
+    rng = random.Random(2)
+    xs = RP._random_entries(500, 4, 20, rng)
+    assert len(xs) == 4 and all(RP.WARMUP + 1 <= x <= 500 - 20 for x in xs)
+    assert all(b - a >= 20 for a, b in zip(xs, xs[1:]))
+    assert RP._random_entries(500, 0, 20, rng) == []
+
+def test_replay_saved_history_round_trip_and_cleaning(tmp_path):
+    bars = _replay_flat(204)
+    rules = RP.Rules(max_hold=3, entry_fn=_replay_once(200))
+    path = tmp_path / "history.json"
+    RP.save_history(str(path), {"AAPL": bars})
+    loaded = RP.load_history(str(path))
+    assert len(loaded["AAPL"]) == 204 and loaded["AAPL"][0][RP.CL] == 100.0
+    data = _json.loads(path.read_text())
+    assert data["v"] == 1 and "saved" in data
+    a = RP.run_lab({"AAPL": bars}, rules, baseline_runs=0)
+    b = RP.run_lab(loaded, rules, baseline_runs=0)
+    assert b["stats"] == a["stats"] and b["trades"] == a["trades"]
+    rows = [["2024-01-01", 10, 8, 12, 10, 5], ["bad"], ["2024-01-02", 10, None, 9, 10, 5], ["2024-01-03", 10, 11, 9, 10, 5]]
+    c = RP.clean_bars(rows)
+    assert len(c) == 2 and c[0][RP.H] >= 10 and c[0][RP.L] <= 10
+
+def test_replay_report_and_bad_inputs(tmp_path, capsys):
+    bars = _replay_flat(204)
+    rules = RP.Rules(max_hold=3, entry_fn=_replay_once(200))
+    rep = RP.format_report(RP.run_lab({"AAPL": bars}, rules, baseline_runs=5, seed=1))
+    assert "Trades: 1" in rep and "worse fill" in rep and "Random-entry baseline" in rep and "gap-down exits 0" in rep
+    for bad in ({"max_hold": 0}, {"be_r": "sometimes"}, {"slip": 1}, {"sl_mult": 0}, {"trail_dm": -1}):
+        with pytest.raises(ValueError):
+            RP.Rules(**bad)
+    assert RP.main(["run", "--file", str(tmp_path / "missing.json")]) == 1
+    assert "No saved history" in capsys.readouterr().out
+
+
+# ---------- heartbeat watchdog + daily state backups ----------
+from roman import backup as BK, watchdog as WD
+
+def _ops_state(cash=100.0, updated="2026-12-25T12:00", dead=False):
+    return {"cash": cash, "start": 100.0, "positions": {}, "trades": [], "updated": updated, "dead": dead}
+
+def test_backup_saves_one_copy_per_day_uses_ny_date_and_prunes(tmp_path):
+    state = tmp_path / "docs" / "state.json"; state.parent.mkdir()
+    bdir = tmp_path / "backups"
+    state.write_text(_json.dumps(_ops_state(100.0)))
+    info = BK.save_daily(str(state), str(bdir), day="2026-12-23", keep=3)
+    assert info["created"] and os.path.basename(info["path"]) == "state-2026-12-23.json"
+    assert _json.loads((bdir / "state-2026-12-23.json").read_text())["cash"] == 100.0
+    state.write_text(_json.dumps(_ops_state(50.0)))
+    info2 = BK.save_daily(str(state), str(bdir), day="2026-12-23", keep=3)
+    assert info2["created"] is False
+    assert _json.loads((bdir / "state-2026-12-23.json").read_text())["cash"] == 100.0      # same-day copy is not overwritten
+    for d in ("2026-12-20", "2026-12-21", "2026-12-22", "2026-12-24"):
+        state.write_text(_json.dumps(_ops_state(float(d[-2:]))))
+        assert BK.save_daily(str(state), str(bdir), day=d, keep=3)["created"]
+    assert BK.list_backups(str(bdir)) == ["2026-12-24", "2026-12-23", "2026-12-22"]
+    assert not (bdir / "state-2026-12-20.json").exists() and not (bdir / "state-2026-12-21.json").exists()
+    # 02:00 UTC on Dec 26 is still Dec 25 in New York (winter time)
+    info3 = BK.save_daily(str(state), str(bdir), now=dt.datetime(2026, 12, 26, 2, 0, tzinfo=dt.timezone.utc), keep=3)
+    assert os.path.basename(info3["path"]) == "state-2026-12-25.json"
+
+def test_backup_restore_keeps_previous_state_and_rejects_bad_input(tmp_path):
+    state = tmp_path / "docs" / "state.json"; state.parent.mkdir()
+    bdir = tmp_path / "backups"
+    state.write_text(_json.dumps(_ops_state(100.0)))
+    BK.save_daily(str(state), str(bdir), day="2026-12-24", keep=5)
+    state.write_text(_json.dumps(_ops_state(42.0)))
+    info = BK.restore_backup("2026-12-24", str(state), str(bdir), now=dt.datetime(2026, 12, 25, 12, 0))
+    assert _json.loads(state.read_text())["cash"] == 100.0
+    assert os.path.basename(info["previous"]) == "state-before-restore-20261225T120000Z.json"
+    assert _json.loads(open(info["previous"]).read())["cash"] == 42.0
+    for bad in ("../../etc/passwd", "2026-13-01", "2026-02-30", "not-a-date", "2026-12-24.json"):
+        with pytest.raises(ValueError):
+            BK.restore_backup(bad, str(state), str(bdir))
+    with pytest.raises(FileNotFoundError):
+        BK.restore_backup("2020-01-01", str(state), str(bdir))
+    (bdir / "state-2026-12-23.json").write_text(_json.dumps(["not", "a", "state"]))
+    with pytest.raises(ValueError):
+        BK.restore_backup("2026-12-23", str(state), str(bdir))
+    assert _json.loads(state.read_text())["cash"] == 100.0      # failed restore leaves the current state alone
+
+def test_backup_save_rejects_non_state_files_and_bad_dates(tmp_path):
+    state = tmp_path / "state.json"; state.write_text(_json.dumps({"hello": "world"}))
+    with pytest.raises(ValueError):
+        BK.save_daily(str(state), str(tmp_path / "b"), day="2026-12-24")
+    with pytest.raises(FileNotFoundError):
+        BK.save_daily(str(tmp_path / "missing.json"), str(tmp_path / "b"), day="2026-12-24")
+    with pytest.raises(ValueError):
+        BK.save_daily(str(state), str(tmp_path / "b"), day="24/12/2026")
+    with pytest.raises(ValueError):
+        BK.save_daily(str(state), str(tmp_path / "b"), day="2026-12-24", keep=0)
+
+def test_backup_cli_save_list_restore(tmp_path, capsys):
+    state = tmp_path / "docs" / "state.json"; state.parent.mkdir()
+    bdir = tmp_path / "backups"
+    state.write_text(_json.dumps(_ops_state(100.0)))
+    assert BK.main(["save", "--state", str(state), "--dir", str(bdir), "--date", "2026-12-24"]) == 0
+    assert "Saved" in capsys.readouterr().out
+    state.write_text(_json.dumps(_ops_state(7.0)))
+    assert BK.main(["list", "--dir", str(bdir)]) == 0
+    assert "2026-12-24" in capsys.readouterr().out
+    assert BK.main(["restore", "2026-12-24", "--state", str(state), "--dir", str(bdir)]) == 0
+    assert "Restored" in capsys.readouterr().out
+    assert _json.loads(state.read_text())["cash"] == 100.0
+    assert BK.main(["restore", "1999-01-01", "--state", str(state), "--dir", str(bdir)]) == 1
+
+def test_watchdog_checks_age_boundary_and_dead_state():
+    now = dt.datetime(2026, 12, 25, 12, 30)
+    fresh = WD.check({"updated": "2026-12-25T12:10", "dead": False}, now, 30)
+    assert fresh["ok"] and fresh["age_minutes"] == 20.0 and not fresh["dead"]
+    edge = WD.check({"updated": "2026-12-25T12:00", "dead": False}, now, 30)
+    assert not edge["ok"] and edge["age_minutes"] == 30.0      # 30 minutes with no success = alert
+    stale = WD.check({"updated": "2026-12-25T11:00", "dead": False}, now, 30)
+    assert not stale["ok"] and stale["age_minutes"] == 90.0 and "no successful heartbeat" in stale["reason"]
+    dead = WD.check({"updated": "2026-12-20T00:00", "dead": True}, now, 30)
+    assert dead["ok"] and dead["dead"]
+    bad = WD.check({"updated": "yesterday", "dead": False}, now, 30)
+    assert not bad["ok"] and "no valid heartbeat time" in bad["reason"]
+    future = WD.check({"updated": "2026-12-25T13:00", "dead": False}, now, 30)
+    assert future["ok"] and future["age_minutes"] == 0.0
+
+def test_watchdog_alerts_once_and_sends_recovery(tmp_path):
+    state = tmp_path / "state.json"; marker = tmp_path / ".watchdog.json"
+    sent = []
+    def fake(msg):
+        sent.append(msg); return True
+    state.write_text(_json.dumps(_ops_state(updated="2026-12-25T11:00")))
+    now = dt.datetime(2026, 12, 25, 12, 0)
+    a = WD.run_check(str(state), str(marker), now=now, notify_fn=fake)
+    assert a["action"] == "alerted" and a["alerted"] and len(sent) == 1 and "no successful heartbeat" in sent[0]
+    assert _json.loads(marker.read_text())["outage_for"] == "2026-12-25T11:00"
+    b = WD.run_check(str(state), str(marker), now=now + dt.timedelta(minutes=10), notify_fn=fake)
+    assert b["action"] == "already_alerted" and len(sent) == 1      # no repeated alert for the same outage
+    state.write_text(_json.dumps(_ops_state(updated="2026-12-25T12:20")))
+    c = WD.run_check(str(state), str(marker), now=now + dt.timedelta(minutes=25), notify_fn=fake)
+    assert c["action"] == "recovered" and c["alerted"] and len(sent) == 2 and "back" in sent[1]
+    assert not marker.exists()
+    d = WD.run_check(str(state), str(marker), now=now + dt.timedelta(minutes=26), notify_fn=fake)
+    assert d["action"] == "none" and len(sent) == 2
+    assert "heartbeat is" in d["message"]
+
+def test_watchdog_retries_failed_alert_handles_bad_state_and_dead(tmp_path):
+    state = tmp_path / "state.json"; marker = tmp_path / ".watchdog.json"
+    now = dt.datetime(2026, 12, 25, 12, 0)
+    state.write_text(_json.dumps(_ops_state(updated="2026-12-25T10:00")))
+    r = WD.run_check(str(state), str(marker), now=now, notify_fn=lambda m: False)
+    assert r["action"] == "alert_failed" and r["send_failed"] and not marker.exists()
+    sent = []
+    r = WD.run_check(str(state), str(marker), now=now, notify_fn=lambda m: sent.append(m) or True)
+    assert r["action"] == "alerted" and len(sent) == 1
+    state.write_text("{broken")
+    r = WD.run_check(str(state), str(marker), now=now + dt.timedelta(hours=1), notify_fn=lambda m: sent.append(m) or True)
+    assert r["action"] == "alerted" and "could not be read" in sent[-1] and len(sent) == 2
+    r = WD.run_check(str(state), str(marker), now=now + dt.timedelta(hours=1, minutes=5), notify_fn=lambda m: sent.append(m) or True)
+    assert r["action"] == "already_alerted" and len(sent) == 2
+    state.write_text(_json.dumps(_ops_state(updated="2026-12-25T10:00", dead=True)))
+    r = WD.run_check(str(state), str(marker), now=now + dt.timedelta(hours=1, minutes=10), notify_fn=lambda m: sent.append(m) or True)
+    assert r["action"] == "cleared" and not marker.exists() and len(sent) == 2
+    # a recovery message that cannot be sent keeps the note so the next run tries again
+    marker.write_text(_json.dumps({"outage_for": "old"}))
+    state.write_text(_json.dumps(_ops_state(updated="2026-12-25T13:20")))
+    r = WD.run_check(str(state), str(marker), now=now + dt.timedelta(hours=1, minutes=20), notify_fn=lambda m: False)
+    assert r["action"] == "recovery_failed" and r["send_failed"] and marker.exists()
+    r = WD.run_check(str(state), str(marker), now=now + dt.timedelta(hours=1, minutes=25), notify_fn=lambda m: sent.append(m) or True)
+    assert r["action"] == "recovered" and not marker.exists() and len(sent) == 3
+
+def test_watchdog_cli_prints_ok_for_fresh_state(tmp_path, capsys):
+    state = tmp_path / "state.json"; marker = tmp_path / ".watchdog.json"
+    cur = dt.datetime.now(dt.timezone.utc).replace(tzinfo=None, second=0, microsecond=0)
+    state.write_text(_json.dumps(_ops_state(updated=cur.isoformat(timespec="minutes"))))
+    assert WD.main(["--state", str(state), "--marker", str(marker)]) == 0
+    assert "WATCHDOG: OK" in capsys.readouterr().out
+
+
+# ---------- daily scorecard ----------
+from roman import scorecard as SC
+
+def test_scorecard_records_one_snapshot_per_day_in_new_york_time():
+    st = run.new_state()
+    SC.record(st, 100000.0, dt.datetime(2026, 12, 16, 14, 0))      # 9am New York
+    SC.record(st, 100500.0, dt.datetime(2026, 12, 16, 20, 0))      # 3pm New York, same day -> update
+    SC.record(st, 100700.0, dt.datetime(2026, 12, 17, 5, 30))      # 12:30am New York, next day
+    assert st["equity_daily"] == [["2026-12-16", 100500.0], ["2026-12-17", 100700.0]]
+    assert SC.record(st, None) is None                              # bad value ignored
+    assert len(st["equity_daily"]) == 2
+    st["equity_daily"] = [[f"2020-01-{i:04d}", 1.0] for i in range(4005)]
+    SC.record(st, 2.0, dt.datetime(2030, 1, 1, 12, 0))
+    assert len(st["equity_daily"]) == SC.MAX_DAYS and st["equity_daily"][-1][1] == 2.0
+
+def test_scorecard_summary_shows_return_drawdown_and_trade_stats():
+    st = run.new_state()
+    st["cash"] = 101000.0; st["peak"] = 104000.0
+    st["bench"] = {"since": "2026-12-19", "roman": 0.03, "spy": 0.05}
+    st["lifetime"].update({"closed": 4, "wins": 3, "win_sum": 900.0, "loss_sum": -200.0})
+    SC.record(st, 101000.0, dt.datetime(2026, 12, 19, 15, 0))
+    sc = SC.summary(st)
+    assert sc["roman"] == 0.03 and sc["spy"] == 0.05 and sc["edge"] == -0.02 and sc["since"] == "2026-12-19"
+    assert sc["equity"] == 101000.0 and sc["peak"] == 104000.0
+    assert sc["from_peak"] == pytest.approx(101000 / 104000 - 1, abs=1e-4)
+    assert sc["closed"] == 4 and sc["wins"] == 3 and sc["losses"] == 1
+    assert sc["win_rate"] == 0.75 and sc["avg_win"] == 300.0 and sc["avg_loss"] == -200.0
+    assert sc["days"] == 1 and sc["as_of"] == "2026-12-19"
+
+def test_scorecard_summary_handles_no_trades_or_benchmark():
+    st = run.new_state()
+    sc = SC.summary(st)
+    assert sc["roman"] == 0.0 and sc["spy"] is None and sc["edge"] is None
+    assert sc["from_peak"] == 0.0 and sc["peak"] == C.START_CASH
+    assert sc["win_rate"] is None and sc["avg_win"] is None and sc["avg_loss"] is None
+    assert sc["closed"] == 0 and sc["days"] == 0 and sc["as_of"] is None
+
+def test_lifetime_keeps_win_and_loss_dollars_for_average():
+    st = run.new_state()
+    run.record_close(st, "AAPL", 120.0, "t")
+    run.record_close(st, "AAPL", -40.0, "t")
+    run.record_close(st, "AAPL", 80.0, "t")
+    lt = st["lifetime"]
+    assert lt["closed"] == 3 and lt["wins"] == 2
+    assert lt["win_sum"] == 200.0 and lt["loss_sum"] == -40.0
+    sc = SC.summary(st)
+    assert sc["win_rate"] == round(2 / 3, 4) and sc["avg_win"] == 100.0 and sc["avg_loss"] == -40.0
+
+def test_old_save_backfills_win_and_loss_sums_from_closed_trades(tmp_path):
+    run.STATE = str(tmp_path / "state.json")
+    old = {"cash": 100.0, "start": 100.0, "positions": {}, "dead": False,
+           "trades": [{"side": "SELL", "pnl": 30.0}, {"side": "SELL", "pnl": -10.0}, {"side": "BUY"}],
+           "lifetime": {"since": None, "closed": 2, "wins": 1, "pnl": 20.0, "by_sym": {}, "exits": {}}}
+    (tmp_path / "state.json").write_text(_json.dumps(old))
+    st = run.load()
+    assert st["lifetime"]["win_sum"] == 30.0 and st["lifetime"]["loss_sum"] == -10.0
+    assert st["scorecard"] == {}
+    old["trades"] = None                      # a damaged old save must not crash the backfill
+    (tmp_path / "state.json").write_text(_json.dumps(old))
+    assert run.load()["lifetime"]["win_sum"] == 0.0
+
+def test_step_saves_daily_snapshot_and_scorecard():
+    C.LIVE_FLIP = False
+    try:
+        out = run.step(run.new_state(), fake_fetch("up"), NOW, random.Random(3))
+    finally:
+        C.LIVE_FLIP = True
+    assert out["equity_daily"][-1][0] == "2026-12-16"
+    sc = out["scorecard"]
+    assert sc["days"] == 1 and sc["as_of"] == "2026-12-16"
+    assert sc["win_rate"] is None and sc["avg_win"] is None and sc["avg_loss"] is None
+    assert sc["equity"] == out["equity_daily"][-1][1]
+    assert sc["from_peak"] <= 0
+
+
+# ---------- decision journal and weekly report ----------
+from roman import journal as J
+
+def test_journal_records_rejected_buys_and_what_stock_did_next():
+    st = run.new_state()
+    t0 = dt.datetime(2026, 12, 16, 15, 0)      # 10am New York
+    e = J.record_reject(st, "AAPL", 100.0, "AI veto (90%): looks like a pump", t0, "ai")
+    J.record_reject(st, "AAPL", 101.0, "a different reason later the same day", t0 + dt.timedelta(hours=2), "risk")
+    assert len(st["journal"]) == 1 and st["journal"][0]["why"].startswith("AI veto") and e["done"] is False
+    J.record_reject(st, "AAPL", 102.0, "next New York day", t0 + dt.timedelta(days=1), "coin")
+    assert len(st["journal"]) == 2                        # one entry per stock per New York day
+    assert J.summary(st)["pending"] == 2 and J.summary(st)["scored"] == 0
+    assert J.update(st, {"AAPL": 120.0}, t0 + dt.timedelta(days=4)) == 0       # the check is 5 days later
+    assert J.summary(st)["scored"] == 0 and st["journal"][0]["done"] is False
+    assert J.update(st, {"AAPL": 110.0}, t0 + dt.timedelta(days=5, minutes=1)) == 1
+    assert st["journal"][0]["done"] and st["journal"][0]["ret"] == pytest.approx(0.10) and st["journal"][1]["done"] is False
+    s = J.summary(st)
+    assert (s["total"], s["scored"], s["rose"], s["fell"]) == (2, 1, 1, 0) and s["avg_ret"] == pytest.approx(0.10)
+    assert s["by_kind"]["ai"] == 1 and s["by_kind"]["coin"] == 1
+    J.bought(st, "AAPL", t0 + dt.timedelta(hours=3))      # bought later that day: today's 'rejected' note goes away
+    assert len(st["journal"]) == 1 and st["journal"][0]["why"] == "next New York day"
+    assert J.record_reject(st, "MSFT", None, "bad price", t0, "ai") is None
+    assert J.record_reject(st, "", 100.0, "no symbol", t0, "ai") is None
+
+def test_ai_confidence_is_scored_against_next_5_days():
+    st = run.new_state()
+    t0 = dt.datetime(2026, 12, 16, 15, 0)
+    J.record_ai(st, "AAA", 100.0, "skip", 0.9, "looks weak", t0)        # falls -> right
+    J.record_ai(st, "BBB", 100.0, "buy", 0.8, "looks strong", t0)       # rises -> right
+    J.record_ai(st, "CCC", 100.0, "skip", 0.65, "meh", t0)              # rises -> wrong
+    J.record_ai(st, "DDD", 100.0, "buy", 0.85, "looks strong", t0)      # falls -> wrong
+    J.record_ai(st, "EEE", 100.0, "skip", 0.82, "meh", t0)              # flat -> right
+    J.record_ai(st, "AAA", 100.0, "skip", 0.9, "same day again", t0 + dt.timedelta(hours=1))
+    assert len(st["ai_calls"]) == 5 and J.record_ai(st, "ZZZ", 1.0, "hold", 0.9, "bad action", t0) is None
+    assert J.ai_summary(st)["total"] == 0                 # nothing has a result before the 5-day check
+    assert J.update(st, {"AAA": 90.0, "BBB": 105.0, "CCC": 110.0, "DDD": 95.0, "EEE": 100.0}, t0 + dt.timedelta(days=4)) == 0
+    assert J.update(st, {"AAA": 90.0, "BBB": 105.0, "CCC": 110.0, "DDD": 95.0, "EEE": 100.0}, t0 + dt.timedelta(days=5)) == 5
+    s = J.ai_summary(st)
+    assert s["total"] == 5 and s["correct"] == 3 and s["accuracy"] == pytest.approx(0.6)
+    assert s["avg_confidence"] == pytest.approx((0.9 + 0.8 + 0.65 + 0.85 + 0.82) / 5, abs=1e-4)
+    assert s["gap"] == pytest.approx(s["avg_confidence"] - 0.6, abs=1e-4)
+    assert s["buy"]["n"] == 2 and s["buy"]["correct"] == 1 and s["buy"]["avg_ret"] == pytest.approx(0.0)   # +5% and -5%
+    assert s["skip"]["n"] == 3 and s["skip"]["correct"] == 2 and s["skip"]["avg_ret"] == pytest.approx(0.0)
+    bands = {b["label"]: b for b in s["bands"]}
+    assert bands["80% or more"]["n"] == 4 and bands["80% or more"]["correct"] == 3
+    assert bands["60-79%"]["n"] == 1 and bands["60-79%"]["correct"] == 0
+    assert s["high"]["n"] == 4 and s["high"]["correct"] == 3
+
+def test_weekly_report_is_sent_once_a_week_in_plain_english():
+    st = run.new_state()
+    st["cash"] = 101000.0
+    st["equity_daily"] = [["2026-12-09", 100000.0], ["2026-12-16", 101000.0]]
+    st["bench"] = {"since": "2026-12-09", "roman": 0.01, "spy": 0.02}
+    t0 = dt.datetime(2026, 12, 16, 15, 0)
+    st["trades"] = [{"t": "2026-12-15T15:00", "sym": "AAA", "side": "BUY", "price": 10.0, "qty": 1.0},
+                    {"t": "2026-12-15T16:00", "sym": "AAA", "side": "SELL", "price": 11.0, "qty": 1.0, "pnl": 50.0, "why": "take profit"},
+                    {"t": "2026-12-16T14:00", "sym": "BBB", "side": "SELL", "price": 9.0, "qty": 1.0, "pnl": -20.0, "why": "stop loss"}]
+    J.record_reject(st, "CCC", 100.0, "AI veto (90%): pump risk", dt.datetime(2026, 12, 10, 15, 0), "ai")
+    J.record_reject(st, "DDD", 100.0, "coin toss said no", dt.datetime(2026, 12, 15, 15, 0), "coin")
+    J.record_reject(st, "EEE", 100.0, "today's loss limit", t0, "loss_limit")
+    J.record_ai(st, "CCC", 100.0, "skip", 0.9, "pump risk", dt.datetime(2026, 12, 10, 15, 0))
+    J.record_ai(st, "DDD", 100.0, "buy", 0.8, "strong", dt.datetime(2026, 12, 10, 15, 0))
+    J.update(st, {"CCC": 95.0, "DDD": 105.0}, t0)
+    early = dt.datetime(2026, 12, 14, 13, 59)      # Monday 8:59am New York time (winter)
+    sent = []
+    def fake(text, important=False): sent.append((text, important))
+    assert not J.weekly_due(st, early) and J.weekly_due(st, dt.datetime(2026, 12, 14, 14, 0)) and J.weekly_due(st, t0)
+    r = J.weekly(st, fake, early)
+    assert r["sent"] is False and sent == [] and st["weekly"] == {}
+    r = J.weekly(st, fake, t0)                      # first run that week: report goes out
+    assert r["sent"] is True and len(sent) == 1 and sent[0][1] is True and sent[0][0] == r["text"]
+    text = sent[0][0]
+    assert text.startswith("Weekly report.")
+    assert "account is $101,000.00" in text and "up 1.00% since 2026-12-09" in text
+    assert "Roman is up 1.00% and the S&P 500 is up 2.00%" in text
+    assert "bought 1 stock and closed 2 trades: 1 won and 1 lost" in text and "net gain of $30.00" in text
+    assert "turned down 3 stocks this week" in text and "moved -5.00% on average 5 days later (0 rose, 1 fell)" in text
+    assert "dodged some losses" in text and "the AI said skip (1)" in text and "the coin toss said no (1)" in text
+    assert "The AI has 2 calls with a result" in text and "right 100% of the time" in text and "85% sure on average" in text
+    assert "When it was 80% or more sure, it was right 2 of 2 times." in text and "better than it thinks" in text
+    assert J.weekly(st, fake, t0 + dt.timedelta(days=1))["sent"] is False and len(sent) == 1
+    assert st["weekly"]["week"] == J.week_key(t0) and st["weekly"]["text"] == text
+    next_week = dt.datetime(2026, 12, 21, 14, 0)
+    assert J.weekly(st, lambda text, important=False: False, next_week)["sent"] is False      # failed send is retried
+    assert st["weekly"]["week"] == J.week_key(t0) and len(sent) == 1
+    assert J.weekly(st, fake, next_week)["sent"] is True and len(sent) == 2
+
+def test_step_journals_ai_vetoes_and_scores_them_later(monkeypatch):
+    sent = []
+    monkeypatch.setattr(run, "notify", lambda m, important=False: sent.append((m, important)))
+    C.LIVE_FLIP = False
+    try:
+        veto = lambda st, m, now, n=0: '{"action":"skip","confidence":0.9,"reason":"looks like a pump"}'
+        st = run.step(run.new_state(), fake_fetch("up"), NOW, random.Random(3), ask_fn=veto)
+        ai_rows = [e for e in st["journal"] if e["kind"] == "ai"]
+        assert len(ai_rows) == C.MAX_VERDICTS_PER_RUN and all("AI veto" in e["why"] and e["done"] is False for e in ai_rows)
+        assert len(st["ai_calls"]) == C.MAX_VERDICTS_PER_RUN and all(c["act"] == "skip" and c["conf"] == 0.9 for c in st["ai_calls"])
+        assert {e["sym"] for e in ai_rows} == {c["sym"] for c in st["ai_calls"]}
+        assert st["journal_summary"]["journal"]["total"] == len(st["journal"]) and st["journal_summary"]["ai"]["total"] == 0
+        assert st["weekly"].get("week") == J.week_key(NOW) and any(m.startswith("Weekly report.") and imp for m, imp in sent)
+        calls1 = [dict(c) for c in st["ai_calls"]]
+        # same day again: no stock is logged twice, and the week's report is not sent again
+        st = run.step(st, fake_fetch("up"), NOW + dt.timedelta(hours=1), random.Random(4), ask_fn=veto)
+        keys = [(e["t"][:10], e["sym"]) for e in st["journal"]]
+        assert len(keys) == len(set(keys))
+        akeys = [(c["t"][:10], c["sym"]) for c in st["ai_calls"]]
+        assert len(akeys) == len(set(akeys))
+        assert all(sum(1 for x in st["ai_calls"] if x["sym"] == c["sym"] and x["t"] == c["t"]) == 1 for c in calls1)
+        assert len([m for m, _ in sent if m.startswith("Weekly report.")]) == 1
+        # five days later: the stocks' moves score the AI's confidence and fill in the journal
+        st = run.step(st, fake_fetch("up"), NOW + dt.timedelta(days=5, minutes=5), random.Random(5))
+        orig = [e for e in st["journal"] if e["kind"] == "ai" and e["t"].startswith("2026-12-16T15:00")]
+        assert len(orig) == C.MAX_VERDICTS_PER_RUN and all(e["done"] and isinstance(e["ret"], (int, float)) for e in orig)
+        for c in calls1:
+            now_c = next(x for x in st["ai_calls"] if x["sym"] == c["sym"] and x["t"] == c["t"])
+            assert now_c["done"] and isinstance(now_c["ok"], bool)
+        assert st["journal_summary"]["ai"]["total"] >= C.MAX_VERDICTS_PER_RUN
+        assert st["journal_summary"]["journal"]["scored"] >= C.MAX_VERDICTS_PER_RUN
+    finally:
+        C.LIVE_FLIP = True
+
+
+# ---------- Telegram controls (pause / close all) and shared sector/theme risk limits ----------
+from roman import risk as RK, controls as CTL
+
+def test_control_commands_pause_resume_and_menu():
+    st = run.new_state()
+    assert CTL.parse_command("/pause") == "pause" and CTL.parse_command("pause buying please") == "pause"
+    assert CTL.parse_command("Pause!") == "pause" and CTL.parse_command("/pause@RomanBot") == "pause"
+    assert CTL.parse_command("resume") == "resume" and CTL.parse_command("start buying") == "resume"
+    assert CTL.parse_command("/close_all") == "close_all" and CTL.parse_command("close all positions") == "close_all"
+    assert CTL.parse_command("sell everything") == "close_all"
+    assert CTL.parse_command("/menu") == "menu" and CTL.parse_command("/start") == "menu"
+    assert CTL.parse_command("/report") == "report" and CTL.parse_command("/report@RomanBot") == "report"
+    assert CTL.parse_command("weekly report") == "report" and CTL.parse_command("show the report") == "report"
+    assert CTL.parse_command("why did you pause buying?") is None and CTL.parse_command("how am I going?") is None
+    assert CTL.parse_command("") is None and CTL.parse_command(None) is None
+    assert CTL.handle_text(st, "how am I going?", NOW) is None
+    reply = CTL.handle_text(st, "pause buying", NOW)
+    assert st["paused"] is True and st["paused_at"] == NOW.isoformat(timespec="minutes") and "paused" in reply.lower()
+    again = CTL.handle_text(st, "/pause", NOW)
+    assert "already paused" in again.lower() and st["paused"] is True
+    assert any("Buying paused" in x for x in st["log"])
+    menu = CTL.handle_text(st, "/menu", NOW)
+    assert isinstance(menu, dict) and "PAUSED" in menu["text"] and "reply_markup" in menu
+    keys = [b["callback_data"] for row in menu["reply_markup"]["inline_keyboard"] for b in row]
+    assert keys == ["pause", "resume", "report", "close_all"] and all(b["text"] for row in menu["reply_markup"]["inline_keyboard"] for b in row)
+    assert any(b["text"] == "Weekly report" and b["callback_data"] == "report" for row in menu["reply_markup"]["inline_keyboard"] for b in row)
+    assert "/report" in menu["text"]
+    reply = CTL.apply(st, "resume", NOW)
+    assert st["paused"] is False and st["paused_at"] is None and "resumed" in reply.lower()
+    assert "already on" in CTL.apply(st, "resume", NOW).lower()
+    assert "ON" in CTL.apply(st, "status", NOW)
+    report = CTL.handle_text(st, "/report", NOW)
+    assert report == J.weekly_text(st, NOW) and report.startswith("Weekly report.")
+    assert st["weekly"] == {} and J.weekly_due(st, NOW)      # on-demand report does not mark the week as sent
+    assert CTL.apply(st, "report", NOW) == report
+
+def test_close_all_from_control_sells_every_position():
+    st = run.new_state()
+    plan = {"sl": 90.0, "tp": 120.0, "kind": "stock", "style": "standard", "risk": 0.10, "rr": 2.0, "sl0": 90.0, "be": False, "be_r": 1.0}
+    A.trader_buy(st, "AAA", 100.0, 10000.0, NOW.isoformat(timespec="minutes"), ["flow_in"], plan)
+    A.trader_buy(st, "BBB", 50.0, 5000.0, NOW.isoformat(timespec="minutes"), [], dict(plan, sl=45.0, sl0=45.0, tp=60.0))
+    st["positions"]["AAA"]["last"] = 110.0     # up 10%
+    st["positions"]["BBB"]["last"] = 40.0      # down 20%
+    expected_cash = st["cash"] + sum(p["qty"] * p["last"] * (1 - C.FEE) for p in st["positions"].values())
+    expected_pnl = sum(p["qty"] * p["last"] * (1 - C.FEE) - p["qty"] * p["entry"] * (1 + C.FEE) for p in st["positions"].values())
+    reply = CTL.apply(st, "close_all", NOW)
+    sells = [t for t in st["trades"] if t["side"] == "SELL"]
+    assert st["positions"] == {} and len(sells) == 2 and all(t["why"] == "closed by owner" for t in sells)
+    pnl = sum(t["pnl"] for t in sells)
+    assert "Closed 2 positions" in reply and "Buying is still on" in reply
+    assert st["lifetime"]["closed"] == 2 and st["lifetime"]["pnl"] == round(expected_pnl, 2) and st["lifetime"]["by_sym"]["AAA"]["n"] == 1
+    assert st["lifetime"]["exits"] == {}                  # manual close is not counted as a stop/target/time exit
+    assert abs(pnl - expected_pnl) < 0.01 and abs(st["cash"] - expected_cash) < 0.01
+    assert st["learn"]["flow_in"]["n"] == 1
+    assert CTL.apply(st, "close_all", NOW) == "No open positions to close."
+    st["paused"] = True
+    assert "still on" not in CTL.apply(st, "close_all", NOW)
+
+def test_telegram_buttons_pause_close_and_only_owner_can_use_them():
+    calls = []
+    def h(m, url, kw):
+        calls.append((url.rsplit("/", 1)[-1], kw.get("json", kw)))
+        if url.endswith("getUpdates"):
+            return FakeResp(200, {"ok": True, "result": [
+                {"update_id": 1, "message": {"text": "/menu", "chat": {"id": 111}}},
+                {"update_id": 2, "callback_query": {"id": "cb1", "data": "pause", "message": {"chat": {"id": 111}}}},
+                {"update_id": 3, "callback_query": {"id": "cb2", "data": "resume", "message": {"chat": {"id": 999}}}},
+                {"update_id": 4, "message": {"text": "close all", "chat": {"id": 999}}},
+                {"update_id": 5, "callback_query": {"id": "cb3", "data": "close_all", "message": {"chat": {"id": 111}}}},
+                {"update_id": 6, "callback_query": {"id": "cb4", "data": "report", "message": {"chat": {"id": 111}}}}]})
+        return FakeResp(200, {})
+    TG.http = FakeHttp(h)
+    st = run.new_state()
+    st["positions"]["AAA"] = {"qty": 1.0, "entry": 100.0, "last": 110.0, "opened": NOW.isoformat(timespec="minutes"), "days": 0,
+                              "feats": [], "sl": 90.0, "tp": 120.0, "kind": "stock", "style": "standard"}
+    st["cash"] = 100000.0
+    def on_msg(q):
+        r = CTL.handle_text(st, q, NOW)
+        return r if r is not None else "AI:" + q
+    def on_cb(data):
+        return CTL.apply(st, data, NOW)
+    TG.poll(st, "TOK", "111", on_msg, on_cb)
+    sent = [kw for name, kw in calls if name == "sendMessage"]
+    answered = [kw for name, kw in calls if name == "answerCallbackQuery"]
+    assert st["tg_offset"] == 7
+    assert sent[0]["chat_id"] == "111" and "reply_markup" in sent[0] and len(sent[0]["reply_markup"]["inline_keyboard"]) == 3
+    assert st["paused"] is True
+    assert any(a["callback_query_id"] == "cb1" and "paused" in a["text"].lower() for a in answered)
+    assert any(k["chat_id"] == "111" and "paused" in k["text"].lower() for k in sent[1:])
+    assert not any(a["callback_query_id"] == "cb2" for a in answered)      # other chat's button ignored
+    assert not any(k.get("chat_id") == "999" for k in sent)                # other chat's message ignored
+    assert st["positions"] == {} and any(a["callback_query_id"] == "cb3" for a in answered)
+    assert any("Closed 1 position" in k["text"] for k in sent if k["chat_id"] == "111")
+    assert any(a["callback_query_id"] == "cb4" and a["text"].startswith("Weekly report.") for a in answered)
+    assert any(k["chat_id"] == "111" and k["text"] == J.weekly_text(st, NOW) for k in sent)
+
+def test_pause_stops_new_buys_and_resume_restarts_them():
+    C.LIVE_FLIP = False
+    try:
+        st = run.new_state(); st["paused"] = True
+        out = run.step(st, fake_fetch("up"), LATE, random.Random(3))       # past the daily-trade deadline too
+        assert out["paused"] is True and out["trades"] == [] and out["positions"] == {}
+        assert "paused" in out["daily"]["note"].lower() and out["journal"] == []
+        assert "resumed" in CTL.apply(out, "resume", NOW).lower() and out["paused"] is False
+        again = run.step(out, fake_fetch("up"), LATE, random.Random(3))
+        assert [t for t in again["trades"] if t["side"] == "BUY"]
+    finally:
+        C.LIVE_FLIP = True
+
+def test_pause_keeps_stops_and_targets_working():
+    st = run.new_state()
+    pl = XT.plan("AAPL", 100.0, _closes(0.01))
+    A.trader_buy(st, "AAPL", 100.0, 10000.0, NOW.isoformat(timespec="minutes"), [], pl)
+    st["paused"] = True
+    stop = st["positions"]["AAPL"]["sl"]
+    base = fake_fetch("up")
+    def crash(s, period):
+        h = base(s, period)
+        return h[:-1] + [(stop * 0.99, h[-1][1])] if s == "AAPL" and period != "max" else h
+    out = run.step(st, crash, NOW, random.Random(1))
+    assert out["paused"] is True and "AAPL" not in out["positions"]
+    assert any(t["side"] == "SELL" and t["sym"] == "AAPL" for t in out["trades"])
+
+def test_theme_of_maps_sectors_watch_groups_and_news_themes():
+    st = run.new_state()
+    st["watch"] = {"AAA": {"group": "XLK"}, "BBB": {"group": "XLE"}, "CCC": {"group": "news", "theme": "uranium miners"},
+                   "DDD": {"group": "most_actives"}, "EEE": {"group": "news"}}
+    assert RK.theme_of(st, "AAA") == "tech" and RK.theme_of(st, "BBB") == "energy"
+    assert RK.theme_of(st, "CCC") == "uranium miners"
+    assert RK.theme_of(st, "NVDA") == "tech" and RK.theme_of(st, "BTC-USD") == "crypto"
+    assert RK.theme_of(st, "AMD") == "tech"                    # screener group, known ticker
+    assert RK.theme_of(st, "DDD") == "other" and RK.theme_of(st, "EEE") == "other"
+    assert RK.theme_of(st, "XLP") == "staples"                # sector ETF used as a ticker
+
+def test_position_risk_counts_loss_to_stop_and_ignores_breakeven_stop():
+    assert RK.position_risk({"qty": 10, "entry": 100, "sl": 90, "last": 80}) == 100.0
+    assert RK.position_risk({"qty": 10, "entry": 100, "sl": 101}) == 0.0      # stop at or above entry: no loss left
+    assert RK.position_risk({"qty": 10, "entry": 100, "last": 100}) == 80.0   # old trade without a stop: old 8% rule
+    assert RK.position_risk({}) == 0.0
+
+def test_theme_exposure_cap_blocks_linked_trades_but_allows_another_theme():
+    st = run.new_state()
+    st["watch"] = {"AAPL": {"group": "XLK"}, "MSFT": {"group": "XLK"}, "XOM": {"group": "XLE"}}
+    st["positions"]["AAPL"] = {"qty": 220.0, "entry": 100.0, "last": 100.0, "sl": 95.0, "tp": 110.0, "opened": "t", "days": 0, "feats": []}
+    st["cash"] = 100000.0 - 22000.0             # equity 100,000; tech already 22% invested
+    blocked = A.checker_risk(st, "MSFT", 100.0, 1.0)
+    assert not blocked["ok"] and blocked["theme"] == "tech"
+    assert "theme cap" in blocked["note"] and "tech" in blocked["note"] and "max 25%" in blocked["note"]
+    ok = A.checker_risk(st, "XOM", 100.0, 1.0, plan={"sl": 95.0})
+    assert ok["ok"] and ok["spend"] == 10000.0 and ok["theme"] == "energy"
+    small = A.checker_risk(st, "MSFT", 100.0, 0.2, plan={"sl": 95.0})     # 24% invested, fits under the cap
+    assert small["ok"]
+
+def test_theme_risk_cap_blocks_many_wide_stops_in_one_theme():
+    st = run.new_state()
+    st["watch"] = {"BTC-USD": {"group": "news"}, "ETH-USD": {"group": "news"}}
+    st["positions"]["BTC-USD"] = {"qty": 0.22, "entry": 50000.0, "last": 50000.0, "sl": 40000.0, "tp": 70000.0, "opened": "t", "days": 0, "feats": []}
+    st["cash"] = 100000.0 - 0.22 * 50000.0      # equity 100,000; crypto 11% invested and 2.2% at risk
+    blocked = A.checker_risk(st, "ETH-USD", 100.0, 1.0, plan={"sl": 80.0})
+    assert not blocked["ok"] and "theme risk cap" in blocked["note"] and "crypto" in blocked["note"]
+    ok = A.checker_risk(st, "ETH-USD", 100.0, 0.5, plan={"sl": 80.0})      # half size: risk fits
+    assert ok["ok"]
+
+def test_step_blocks_linked_trades_at_the_theme_cap():
+    C.LIVE_FLIP = False
+    try:
+        st = run.new_state()
+        base = fake_fetch("up")
+        def fetch(sym, period):
+            if sym == "TC1":
+                return [(100.0, 1e6)] * (5000 if period == "max" else 300)
+            return base(sym, period)
+        st["topic_watch"] = {"TC1": {"group": "XLK", "peers": [], "leader": False, "reason": "x", "t": "2026-12-16"}}
+        st["positions"]["TC1"] = {"qty": 220.0, "entry": 100.0, "last": 100.0, "opened": NOW.isoformat(timespec="minutes"), "days": 0,
+                                   "feats": [], "sl": 95.0, "tp": 110.0, "kind": "stock", "style": "standard"}
+        st["cash"] = 78000.0                    # equity 100,000; tech already 22% invested
+        out = run.step(st, fetch, NOW, random.Random(3))
+        bought = [t["sym"] for t in out["trades"] if t["side"] == "BUY"]
+        assert "NVDA" not in bought and "MSFT" not in bought
+        assert any(e.get("kind") == "risk" and "theme cap" in e.get("why", "") and "tech" in e["why"] for e in out["journal"])
+        assert out["exit_rules"]["limits"]["max_theme_exposure"] == C.MAX_THEME_EXPOSURE
+        assert out["exit_rules"]["limits"]["max_theme_risk"] == C.MAX_THEME_RISK
+        assert out["exit_rules"]["themes"]["tech"]["n"] == 1 and out["exit_rules"]["themes"]["tech"]["exposure"] == pytest.approx(0.22, abs=0.01)
+    finally:
+        C.LIVE_FLIP = True
+
+def test_telegram_send_reports_api_errors():
+    TG.http = FakeHttp(lambda m, u, kw: FakeResp(200, {"ok": False, "description": "chat not found"}))
+    assert TG.send("T", "1", "hi") is False
+    TG.http = FakeHttp(lambda m, u, kw: FakeResp(200, {"ok": True, "result": {}}))
+    assert TG.send("T", "1", "hi") is True
+
+def test_failed_alerts_are_reported_so_watchdog_and_weekly_retry(monkeypatch):
+    monkeypatch.setattr(run.C, "NTFY_TOPIC", "")
+    monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "T"); monkeypatch.setenv("TELEGRAM_CHAT_ID", "1")
+    monkeypatch.setattr(run.TG, "send", lambda tok, cid, text: False)
+    assert run.notify("hello", important=True) is False
+    monkeypatch.setattr(run.TG, "send", lambda tok, cid, text: True)
+    assert run.notify("hello", important=True) is True
+    monkeypatch.setattr(WD, "channels_configured", lambda: True)
+    monkeypatch.setattr(run, "notify", lambda m, important=False: False)
+    assert WD.default_notify("x") is False
+    monkeypatch.setattr(run, "notify", lambda m, important=False: True)
+    assert WD.default_notify("x") is True

@@ -218,7 +218,7 @@ def research_topics(st, ask_fn, now, news_fn, exists_fn):
             if not _SYM.match(sym) or sym in known or sym in tw: continue
             if not exists_fn(sym): continue                       # must be a real symbol with real price history
             reason = f"found by searching the news for '{str(f.get('topic', ''))[:40]}': {str(f.get('why', ''))[:160]}"
-            tw[sym] = {"group": "news", "peers": [], "leader": False, "reason": reason, "t": day}
+            tw[sym] = {"group": "news", "theme": str(f.get("topic", "")).strip()[:40], "peers": [], "leader": False, "reason": reason, "t": day}
             add_idea(st, now.isoformat(timespec="minutes"), "found", sym, reason)
         except Exception:
             continue
