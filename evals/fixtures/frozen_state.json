@@ -1,0 +1,418 @@
+{
+  "cash": 70000.0,
+  "start": 100000.0,
+  "positions": {
+    "NVDA": {
+      "qty": 100.0,
+      "entry": 100.0,
+      "last": 110.0,
+      "opened": "2026-12-10T16:00",
+      "days": 6,
+      "feats": [
+        "flow_in",
+        "ai_yes"
+      ],
+      "kind": "stock",
+      "style": "core",
+      "sl": 90.0,
+      "tp": 120.0,
+      "sl0": 90.0,
+      "rr": 2.0,
+      "risk": 0.1,
+      "be_r": 1.0,
+      "be": false
+    },
+    "MSFT": {
+      "qty": 50.0,
+      "entry": 200.0,
+      "last": 190.0,
+      "opened": "2026-12-14T15:00",
+      "days": 2,
+      "feats": [
+        "flow_in"
+      ],
+      "kind": "stock",
+      "style": "core",
+      "sl": 180.0,
+      "tp": 240.0,
+      "sl0": 180.0,
+      "rr": 2.0,
+      "risk": 0.1,
+      "be_r": 1.0,
+      "be": false
+    }
+  },
+  "trades": [
+    {
+      "t": "2026-12-10T16:00",
+      "sym": "NVDA",
+      "side": "BUY",
+      "price": 100.0,
+      "qty": 100.0,
+      "sl": 90.0,
+      "tp": 120.0,
+      "style": "core"
+    },
+    {
+      "t": "2026-12-14T15:00",
+      "sym": "MSFT",
+      "side": "BUY",
+      "price": 200.0,
+      "qty": 50.0,
+      "sl": 180.0,
+      "tp": 240.0,
+      "style": "core"
+    },
+    {
+      "t": "2026-12-15T15:30",
+      "sym": "AAPL",
+      "side": "SELL",
+      "price": 205.0,
+      "qty": 10.0,
+      "pnl": 250.0,
+      "why": "take profit"
+    }
+  ],
+  "log": [
+    "2026-12-14T15:00 BUY MSFT 50 shares at $200.00; stop $180.00, target $240.00",
+    "2026-12-15T15:30 SELL AAPL 10 shares at $205.00 for +$250.00 (take profit)",
+    "2026-12-16T14:30 heartbeat: no trades today; 2 open positions"
+  ],
+  "dead": false,
+  "bt": {},
+  "charts": {},
+  "peak": 105000.0,
+  "equity_curve": [
+    [
+      1765897200,
+      90500.0
+    ]
+  ],
+  "updated": "2026-12-16T15:00",
+  "watch": {
+    "WMT": {
+      "group": "XLP",
+      "peers": [
+        "COST",
+        "PG",
+        "KO"
+      ],
+      "leader": true,
+      "reason": "XLP up +11.7% in 60d; WMT is pushing it"
+    },
+    "XOM": {
+      "group": "XLE",
+      "peers": [
+        "CVX",
+        "SLB"
+      ],
+      "leader": true,
+      "reason": "XLE up +6.4% in 60d; XOM leads it"
+    }
+  },
+  "groups": [],
+  "climate": {
+    "risk_on": true,
+    "banks_ok": true,
+    "vix": 17.5,
+    "note": "banks ok, VIX 18, bonds +1.2% (20d), 10y yield moved +0.4%"
+  },
+  "discovery_date": null,
+  "learn": {},
+  "learn_total": 0,
+  "experiment": {},
+  "shadow": [],
+  "people": {
+    "pending": [],
+    "track": {},
+    "seen": [],
+    "scan_at": null
+  },
+  "brain": {
+    "day": "2026-12-16",
+    "used": {},
+    "cool": {},
+    "models": {},
+    "cache": {},
+    "vcache": {},
+    "calls_total": 0,
+    "last_provider": null,
+    "features": {}
+  },
+  "lessons": "Keep sample sizes in mind. Tech trades move together. Respect the stop and be honest about losses.",
+  "lessons_date": null,
+  "tg_offset": 0,
+  "signals": {},
+  "quant": {},
+  "ideas": [],
+  "ideas_date": null,
+  "heavy_at": null,
+  "people_extra": {},
+  "people_date": null,
+  "lifetime": {
+    "since": "2026-09-01",
+    "closed": 10,
+    "wins": 4,
+    "pnl": -10000.0,
+    "win_sum": 8000.0,
+    "loss_sum": -18000.0,
+    "by_sym": {},
+    "exits": {}
+  },
+  "equity_daily": [
+    [
+      "2026-12-09",
+      93000.0
+    ],
+    [
+      "2026-12-10",
+      92800.0
+    ],
+    [
+      "2026-12-11",
+      92500.0
+    ],
+    [
+      "2026-12-14",
+      91000.0
+    ],
+    [
+      "2026-12-15",
+      90500.0
+    ]
+  ],
+  "day_start": {},
+  "topic_watch": {},
+  "topics": [],
+  "topics_date": null,
+  "proposals": [],
+  "proposals_date": null,
+  "proposal_seq": 0,
+  "desk": {
+    "record": {},
+    "talk": []
+  },
+  "errors": [],
+  "data_health": {},
+  "seen_release": null,
+  "daily": {},
+  "scorecard": {
+    "as_of": "2026-12-15",
+    "days": 5,
+    "equity": 90500.0,
+    "peak": 105000.0,
+    "from_peak": -0.1381,
+    "roman": -0.095,
+    "spy": -0.02,
+    "edge": -0.075,
+    "since": "2026-10-01",
+    "closed": 10,
+    "wins": 4,
+    "losses": 6,
+    "win_rate": 0.4,
+    "avg_win": 2000.0,
+    "avg_loss": -3000.0
+  },
+  "journal": [
+    {
+      "t": "2026-12-09T16:00",
+      "sym": "TSLA",
+      "px": 250.0,
+      "why": "AI was not convinced",
+      "kind": "ai",
+      "due": "2026-12-14T16:00",
+      "done": true,
+      "ret": -0.04,
+      "px2": 240.0
+    },
+    {
+      "t": "2026-12-10T16:00",
+      "sym": "META",
+      "px": 600.0,
+      "why": "theme exposure cap",
+      "kind": "risk",
+      "due": "2026-12-15T16:00",
+      "done": true,
+      "ret": 0.02,
+      "px2": 612.0
+    },
+    {
+      "t": "2026-12-11T16:00",
+      "sym": "COIN",
+      "px": 200.0,
+      "why": "coin toss said no",
+      "kind": "coin",
+      "due": "2026-12-16T16:00",
+      "done": false,
+      "ret": null,
+      "px2": null
+    },
+    {
+      "t": "2026-12-15T16:00",
+      "sym": "PLTR",
+      "px": 80.0,
+      "why": "AI was not convinced",
+      "kind": "ai",
+      "due": "2026-12-20T16:00",
+      "done": false,
+      "ret": null,
+      "px2": null
+    }
+  ],
+  "ai_calls": [
+    {
+      "t": "2026-12-09T16:30",
+      "sym": "AAPL",
+      "px": 200.0,
+      "act": "buy",
+      "conf": 0.8,
+      "why": "momentum",
+      "due": "2026-12-14T16:30",
+      "done": true,
+      "ret": 0.03,
+      "ok": true
+    },
+    {
+      "t": "2026-12-10T16:30",
+      "sym": "TSLA",
+      "px": 250.0,
+      "act": "skip",
+      "conf": 0.6,
+      "why": "too wild",
+      "due": "2026-12-15T16:30",
+      "done": true,
+      "ret": -0.01,
+      "ok": true
+    },
+    {
+      "t": "2026-12-10T17:00",
+      "sym": "META",
+      "px": 600.0,
+      "act": "buy",
+      "conf": 0.9,
+      "why": "breakout",
+      "due": "2026-12-15T17:00",
+      "done": true,
+      "ret": -0.02,
+      "ok": false
+    },
+    {
+      "t": "2026-12-11T15:00",
+      "sym": "NVDA",
+      "px": 105.0,
+      "act": "buy",
+      "conf": 0.7,
+      "why": "flow",
+      "due": "2026-12-16T15:00",
+      "done": true,
+      "ret": 0.01,
+      "ok": true
+    }
+  ],
+  "weekly": {},
+  "journal_summary": {
+    "journal": {
+      "total": 4,
+      "scored": 2,
+      "pending": 2,
+      "rose": 1,
+      "fell": 1,
+      "avg_ret": -0.01,
+      "by_kind": {
+        "ai": 2,
+        "risk": 1,
+        "coin": 1
+      }
+    },
+    "ai": {
+      "total": 4,
+      "correct": 3,
+      "accuracy": 0.75,
+      "avg_confidence": 0.75,
+      "gap": 0.0,
+      "buy": {
+        "n": 3,
+        "correct": 2,
+        "avg_ret": 0.0067
+      },
+      "skip": {
+        "n": 1,
+        "correct": 1,
+        "avg_ret": -0.01
+      },
+      "high": {
+        "n": 2,
+        "correct": 1,
+        "accuracy": 0.5
+      },
+      "bands": [
+        {
+          "label": "60-79%",
+          "n": 2,
+          "correct": 2,
+          "accuracy": 1.0,
+          "avg_confidence": 0.65
+        },
+        {
+          "label": "80% or more",
+          "n": 2,
+          "correct": 1,
+          "accuracy": 0.5,
+          "avg_confidence": 0.85
+        }
+      ]
+    }
+  },
+  "paused": false,
+  "paused_at": null,
+  "exit_rules": {
+    "profiles": {
+      "stock": {
+        "sl_dm": 3.5,
+        "rr": 2.0,
+        "sl_min": 0.03,
+        "sl_max": 0.12,
+        "be_r": 1.0
+      },
+      "crypto": {
+        "sl_dm": 4.0,
+        "rr": 1.8,
+        "sl_min": 0.06,
+        "sl_max": 0.18,
+        "be_r": null
+      },
+      "future": {
+        "sl_dm": 3.0,
+        "rr": 2.0,
+        "sl_min": 0.015,
+        "sl_max": 0.08,
+        "be_r": 1.0
+      }
+    },
+    "explore": {
+      "sl_scale": 0.85,
+      "rr": 1.5
+    },
+    "conviction": {
+      "rr_bonus": 0.5
+    },
+    "limits": {
+      "max_positions": 8,
+      "max_exposure": 0.6,
+      "max_theme_exposure": 0.25,
+      "max_theme_risk": 0.04
+    },
+    "themes": {
+      "tech": {
+        "n": 2,
+        "exposure": 0.2265,
+        "risk": 0.0221
+      }
+    }
+  },
+  "bench": {
+    "since": "2026-10-01",
+    "roman": -0.095,
+    "spy": -0.02
+  }
+}

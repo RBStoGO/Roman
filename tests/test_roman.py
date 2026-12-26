@@ -1599,3 +1599,136 @@ def test_failed_alerts_are_reported_so_watchdog_and_weekly_retry(monkeypatch):
     assert WD.default_notify("x") is False
     monkeypatch.setattr(run, "notify", lambda m, important=False: True)
     assert WD.default_notify("x") is True
+
+# ---------- Phase 2: JSON schema validation, one repair, safe trimming, feature counters ----------
+def test_json_parser_handles_prose_fences_and_nested_braces():
+    assert LLM._json('Sure! {"action":"buy","confidence":0.8,"reason":"use } here"} done') == {"action": "buy", "confidence": 0.8, "reason": "use } here"}
+    assert LLM._json('```json\n{"topics":["gold"]}\n```') == {"topics": ["gold"]}
+    assert LLM._json("not json at all") is None
+
+def test_verdict_schema_repair_once_and_counters():
+    st = run.new_state()
+    calls = []
+    def ask(st_, m, now, n=0):
+        calls.append(m)
+        if len(calls) == 1: return "not json"
+        return '{"action":"buy","confidence":0.8,"reason":"ok"}'
+    budget = [3]
+    out = LLM.verdict(st, ask, NOW, "AAA", {"symbol": "AAA", "price": 100.0}, budget)
+    assert out == {"action": "buy", "confidence": 0.8, "reason": "ok"}
+    assert len(calls) == 2 and budget[0] == 2          # repair is part of the same verdict decision
+    assert any("not valid" in m["content"] for m in calls[1] if m["role"] == "user")
+    fs = st["brain"]["features"]["verdict"]
+    assert fs["calls"] == 2 and fs["parse_failures"] == 1 and fs["repairs"] == 1
+    assert fs["ms"] > 0 and fs["models"] == {"unknown": 2}
+    assert st["brain"]["vcache"]["AAA"]["action"] == "buy"
+
+def test_verdict_repair_is_bounded_and_schema_checks_fields():
+    st = run.new_state()
+    calls = []
+    def bad(st_, m, now, n=0):
+        calls.append(1); return '{"action":"hold","confidence":0.9,"reason":"bad"}'
+    budget = [3]
+    assert LLM.verdict(st, bad, NOW, "BBB", {"symbol": "BBB"}, budget) is None
+    assert len(calls) == 2 and budget[0] == 2
+    fs = st["brain"]["features"]["verdict"]
+    assert fs["calls"] == 2 and fs["parse_failures"] == 2 and fs["repairs"] == 1
+    assert "BBB" not in st["brain"]["vcache"]
+    calls2 = []
+    def fix_conf(st_, m, now, n=0):
+        calls2.append(1)
+        if len(calls2) == 1: return '{"action":"skip","confidence":2,"reason":"x"}'
+        return '{"action":"skip","confidence":0.7,"reason":"x"}'
+    out = LLM.verdict(st, fix_conf, NOW, "CCC", {"symbol": "CCC"}, budget)
+    assert out["action"] == "skip" and out["confidence"] == 0.7 and len(calls2) == 2
+    assert budget[0] == 1
+    # daily cap and run cap still stop calls before any repair
+    st2 = run.new_state(); st2["brain"]["day"] = NOW.date().isoformat(); st2["brain"]["used"]["verdict"] = C.MAX_VERDICTS_PER_DAY
+    n = []
+    assert LLM.verdict(st2, lambda *a: n.append(1), NOW, "DDD", {}, [3]) is None and n == []
+    assert LLM.verdict(st2, lambda *a: n.append(1), NOW, "EEE", {}, [0]) is None and n == []
+
+def test_token_safe_truncation_keeps_verdict_packet_valid_json():
+    st = run.new_state(); seen = []
+    def ask(st_, m, now, n=0):
+        seen.append(m[1]["content"])
+        return '{"action":"skip","confidence":0.5,"reason":"big"}'
+    packet = {"symbol": "BIG", "price": 12.3, "team_notes": ["n" * 500] * 20,
+              "headlines": ["h" * 300] * 30, "roman_lessons": "x" * 5000}
+    LLM.verdict(st, ask, NOW, "BIG", packet, [1])
+    raw = seen[0]
+    assert len(raw) <= 6000
+    obj = _json.loads(raw)                 # never cut mid-JSON: it must parse
+    assert obj["symbol"] == "BIG" and obj["price"] == 12.3
+    small = LLM.fit_json({"a": "z" * 10000, "b": list(range(1000))}, 200)
+    assert len(small) <= 200 and isinstance(_json.loads(small), dict)
+    tiny = LLM.fit_json({"a": "z" * 10000}, 16)
+    assert len(tiny) <= 16 and isinstance(_json.loads(tiny), dict)
+
+def test_schema_validation_repairs_people_and_retries_on_failure():
+    st = run.new_state(); msgs = []
+    replies = iter(['{"people":"nope"}', _json.dumps({"people": [{"name": "Larry Fink", "last": "fink", "tickers": ["BLK"]}]})])
+    def ask(st_, m, now, n=0):
+        msgs.append(m); return next(replies)
+    LLM.discover_people(st, ask, NOW)
+    assert list(st["people_extra"]) == ["Larry Fink"] and len(msgs) == 2
+    fs = st["brain"]["features"]["discover_people"]
+    assert fs["calls"] == 2 and fs["parse_failures"] == 1 and fs["repairs"] == 1
+    st2 = run.new_state(); bad = []
+    LLM.discover_people(st2, lambda st_, m, now, n=0: (bad.append(1), '{"people":"nope"}')[1], NOW)
+    assert len(bad) == 2 and st2.get("people_date") is None and not st2.get("people_extra")
+
+def test_schema_validation_repairs_topics_finds_and_proposals():
+    st = run.new_state(); counts = {"topics": 0, "finds": 0}
+    def ask(st_, m, now, n=0):
+        sysc = m[0]["content"]
+        if "NEW themes" in sysc:
+            counts["topics"] += 1
+            return '{"topics":"bad"}' if counts["topics"] == 1 else '{"topics":["uranium miners"]}'
+        if "tickers that look directly relevant" in sysc:
+            counts["finds"] += 1
+            return '{"finds":"bad"}' if counts["finds"] == 1 else '{"finds":[{"ticker":"URA","topic":"uranium miners","why":"demand"}]}'
+        return "ok"
+    seen = []
+    LLM.research_topics(st, ask, NOW, lambda q: (seen.append(q), ["Uranium prices jump"])[1], lambda s: True)
+    assert seen == ["uranium miners"] and list(st["topic_watch"]) == ["URA"] and counts == {"topics": 2, "finds": 2}
+    fs = st["brain"]["features"]["research_topics"]
+    assert fs["calls"] == 4 and fs["parse_failures"] == 2 and fs["repairs"] == 2
+    stp = run.new_state(); pcalls = []
+    preplies = iter(['[]', _json.dumps({"proposals": [{"title": "Raise position size to 15 percent", "why": "winning", "severity": "major"}]})])
+    def pask(st_, m, now, n=0):
+        pcalls.append(m); return next(preplies)
+    LLM.proposals(stp, pask, NOW)
+    assert len(pcalls) == 2 and [p["severity"] for p in stp["proposals"]] == ["major"]
+    fs = stp["brain"]["features"]["proposals"]
+    assert fs["calls"] == 2 and fs["parse_failures"] == 1 and fs["repairs"] == 1
+    stp2 = run.new_state(); pcalls2 = []
+    LLM.proposals(stp2, lambda st_, m, now, n=0: (pcalls2.append(1), '{"proposals":"bad"}')[1], NOW)
+    assert len(pcalls2) == 2 and stp2.get("proposals_date") is None and stp2["proposals"] == []
+
+def test_feature_counters_track_provider_model_latency_and_cap_models(monkeypatch):
+    keys_env(monkeypatch, gemini="K1")
+    def h(m, url, kw):
+        if m == "GET": return GEM_MODELS
+        return gem_ok('{"action":"buy","confidence":0.8,"reason":"ok"}')
+    monkeypatch.setattr(LLM, "http", FakeHttp(h))
+    st = run.new_state()
+    out = LLM.verdict(st, LLM.ask, NOW, "AAA", {"symbol": "AAA", "price": 1.0}, [1])
+    assert out["action"] == "buy"
+    fs = st["brain"]["features"]["verdict"]
+    assert fs["calls"] == 1 and fs["ms"] > 0
+    assert fs["models"] == {"gemini/gemini-9-flash-lite": 1}
+    assert "K1" not in _json.dumps(st["brain"])
+    assert LLM.status(st)["features"]["verdict"]["calls"] == 1
+    # chat is tracked too, even when the AI is down
+    st2 = run.new_state()
+    CH.chat_reply(st2, lambda *a: None, NOW, "how am I doing?")
+    assert st2["brain"]["features"]["chat"]["calls"] == 1 and st2["brain"]["features"]["chat"]["ms"] > 0
+    # model list stays compact: only the 4 most used labels remain
+    st3 = run.new_state()
+    for i in range(6):
+        def cap(st_, m, now, n=0, i=i):
+            st_["brain"]["last_call"] = {"provider": "p", "model": f"m{i}"}
+            return "ok"
+        LLM.tracked_ask(st3, NOW, "cap", cap, MSG, 10)
+    assert len(st3["brain"]["features"]["cap"]["models"]) == 4

@@ -1,4 +1,4 @@
-const SHELL="roman-v9",DATA="roman-data-v1";
+const SHELL="roman-v10",DATA="roman-data-v1";
 const ASSETS=["./","index.html","manifest.webmanifest","icon-192.png","icon-512.png"];
 self.addEventListener("install",e=>{e.waitUntil(caches.open(SHELL).then(c=>c.addAll(ASSETS)))});
 self.addEventListener("message",e=>{if(e.data&&e.data.type==="SKIP_WAITING")self.skipWaiting()});
