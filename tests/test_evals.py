@@ -1,6 +1,8 @@
 """Tests for the Phase 0 eval harness. All tests are offline; no model or network calls."""
 from collections import Counter
 
+import pytest
+
 from roman import journal as J, risk as RK, scorecard as SC
 from evals import run_eval as E
 
@@ -146,3 +148,26 @@ def test_repeated_offline_runs_aggregate_scores():
     assert result["summary"]["passed"] == one["summary"]["passed"] * 2
     assert result["summary"]["score"] == one["summary"]["score"]
     assert all(c["runs"] == 2 for c in result["cases"])
+
+
+def test_min_score_passes_at_baseline_and_fails_below_it(capsys):
+    baseline = E.run_suite(mode="offline")["summary"]["score"]
+    assert E.main(["--offline", "--no-write", "--min-score", str(baseline)]) == 0
+    out = capsys.readouterr().out
+    assert "minimum score check: PASS" in out
+    assert E.main(["--offline", "--no-write", "--min-score", str(round(baseline + 0.01, 4))]) == 1
+    captured = capsys.readouterr()
+    assert "minimum score check: FAIL" in captured.err
+    assert "minimum" in captured.err
+
+
+def test_min_score_rejects_bad_values_and_compare(capsys):
+    with pytest.raises(SystemExit):
+        E.main(["--offline", "--no-write", "--min-score", "1.5"])
+    assert "between 0 and 1" in capsys.readouterr().err
+    with pytest.raises(SystemExit):
+        E.main(["--offline", "--no-write", "--min-score", "-0.1"])
+    capsys.readouterr()
+    with pytest.raises(SystemExit):
+        E.main(["--compare", "offline", "--no-write", "--min-score", "0.1"])
+    assert "not --compare" in capsys.readouterr().err

@@ -1,0 +1,23 @@
+name: Roman offline eval
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  eval:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+      - run: pip install -r requirements.txt pytest
+      - name: Run tests
+        run: python -m pytest -q
+      # Offline rules baseline is 0.16 (4/25). Raise the minimum when the baseline improves.
+      - name: Offline eval with minimum score
+        run: python evals/run_eval.py --offline --no-write --min-score 0.16

@@ -14,6 +14,7 @@ Usage:
   python3 evals/run_eval.py --live --provider gemini --model gemini-2.5-flash --runs 3
   python3 evals/run_eval.py --compare offline gemini:gemini-2.5-flash --no-write
   python3 evals/run_eval.py --offline --reasoning short --no-write
+  python3 evals/run_eval.py --offline --no-write --min-score 0.16   # exit 1 if score is lower
 """
 import argparse
 import ast
@@ -712,8 +713,14 @@ def main(argv=None):
                     help="compare pinned models on the same cases, e.g. offline gemini:gemini-2.5-flash-lite gemini:gemini-2.5-flash")
     ap.add_argument("--out", default=None, help="write result JSON to this path")
     ap.add_argument("--no-write", action="store_true", help="do not write a result file")
+    ap.add_argument("--min-score", type=float, default=None,
+                    help="fail with exit code 1 when the suite score is below this value (0 to 1)")
     args = ap.parse_args(argv)
+    if args.min_score is not None and not (0.0 <= args.min_score <= 1.0):
+        ap.error("--min-score must be between 0 and 1")
     if args.compare:
+        if args.min_score is not None:
+            ap.error("--min-score works with a single run, not --compare")
         try:
             comparison = compare_suite(args.compare, runs=args.runs, reasoning=args.reasoning)
         except ValueError as e:
@@ -735,6 +742,12 @@ def main(argv=None):
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(json.dumps(result, indent=2) + "\n")
     _print_summary(result, path)
+    if args.min_score is not None:
+        score = float(result["summary"]["score"])
+        if score < args.min_score:
+            print(f"minimum score check: FAIL (score {score:.4f}, minimum {args.min_score:.4f})", file=sys.stderr)
+            return 1
+        print(f"minimum score check: PASS (score {score:.4f}, minimum {args.min_score:.4f})")
     return 0
 
 
