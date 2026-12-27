@@ -1,7 +1,7 @@
 import json, os, random, datetime as dt
 from concurrent.futures import ThreadPoolExecutor
 from zoneinfo import ZoneInfo
-from . import traders as T, config as C, exits as XT, agents as A, data as D, signals as S, learn as L, discovery as X, people as P, llm as LLM, chat as CH, telegram as TG, scorecard as SC, journal as J, risk as RK, controls as CTL
+from . import traders as T, config as C, exits as XT, agents as A, data as D, signals as S, learn as L, discovery as X, people as P, llm as LLM, chat as CH, telegram as TG, scorecard as SC, journal as J, risk as RK, controls as CTL, audit as AUD
 from .ideas import add_idea
 from .universe import UNIVERSE, all_symbols
 
@@ -17,7 +17,7 @@ def new_state():
             "signals": {}, "quant": {}, "ideas": [], "ideas_date": None, "heavy_at": None, "people_extra": {}, "people_date": None,
             "lifetime": {"since": None, "closed": 0, "wins": 0, "pnl": 0.0, "win_sum": 0.0, "loss_sum": 0.0, "by_sym": {}, "exits": {}}, "equity_daily": [], "day_start": {},
             "topic_watch": {}, "topics": [], "topics_date": None, "proposals": [], "proposals_date": None, "proposal_seq": 0,
-            "desk": {"record": {}, "talk": []}, "errors": [], "data_health": {}, "seen_release": None, "daily": {}, "scorecard": {}, "journal": [], "ai_calls": [], "weekly": {}, "journal_summary": {}, "paused": False, "paused_at": None, "exit_rules": {}}
+            "desk": {"record": {}, "talk": []}, "errors": [], "data_health": {}, "seen_release": None, "daily": {}, "scorecard": {}, "journal": [], "ai_calls": [], "weekly": {}, "journal_summary": {}, "paused": False, "paused_at": None, "exit_rules": {}, "audit": {}}
 
 def load():
     """A missing file = first ever run (start fresh). A file that exists but can't be read is NEVER replaced
@@ -121,6 +121,23 @@ def err(st, ts, where, msg):
     else:
         e.append({"t": ts, "w": where, "m": msg, "n": 1})
     st["errors"] = e[-60:]
+
+def check_account(st, ts, notify_fn=None):
+    """Heartbeat account check: cash, positions, trade count and lifetime totals must agree.
+    Records the result in st["audit"] and sends one important alert when a problem is new or changes."""
+    try:
+        problems = AUD.check(st)
+    except Exception as e:
+        problems = [f"account check failed: {e}"]
+    prev = st.get("audit") if isinstance(st.get("audit"), dict) else {}
+    same = prev.get("ok") is False and prev.get("problems") == problems
+    st["audit"] = {"at": ts, "ok": not problems, "problems": problems}
+    if problems:
+        msg = "Account check failed: " + "; ".join(problems)
+        err(st, ts, "account check", msg)
+        if not same:
+            (notify_fn or notify)(msg[:700], important=True)
+    return problems
 
 def merge_topic_watch(st):
     for k, v in st["topic_watch"].items(): st["watch"].setdefault(k, v)
@@ -462,6 +479,7 @@ def main():
     st["journal_summary"] = {"journal": J.summary(st), "ai": J.ai_summary(st)}
     st["brain_status"] = LLM.status(st)
     st["data_health"] = dict(D.STATS)
+    check_account(st, now.isoformat(timespec="minutes"))
     check_release(st)
     save(st)
 

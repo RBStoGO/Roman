@@ -1,0 +1,15 @@
+{
+  "brain": {"day": "2026-12-11", "used": {}, "cool": {}, "models": {}, "cache": {}, "vcache": {}, "calls_total": 0, "last_provider": null},
+  "cash": 1019.78,
+  "dead": false,
+  "lifetime": {"since": "2026-12-09T10:00", "closed": 1, "wins": 1, "pnl": 19.78, "by_sym": {"AAA": {"n": 1, "w": 1, "pnl": 19.78}}},
+  "log": ["2026-12-11T10:00 SELL AAA 10 shares at $12.00 for +$19.78 (take profit)"],
+  "peak": 1019.78,
+  "positions": {},
+  "start": 1000.0,
+  "trades": [
+    {"t": "2026-12-10T10:00", "sym": "AAA", "side": "BUY", "price": 10.0, "qty": 10.0},
+    {"t": "2026-12-11T10:00", "sym": "AAA", "side": "SELL", "price": 12.0, "qty": 10.0, "pnl": 19.78, "why": "take profit"}
+  ],
+  "updated": "2026-12-11T10:00"
+}

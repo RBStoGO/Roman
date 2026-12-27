@@ -1,0 +1,12 @@
+{
+  "brain": {"day": "2026-12-20", "used": {}, "cool": {}, "models": {}, "cache": {}, "vcache": {}, "calls_total": 0, "last_provider": null},
+  "cash": 899.9,
+  "dead": false,
+  "lifetime": {"since": "2026-12-19T14:16", "closed": 0, "wins": 0, "pnl": 0.0, "by_sym": {}},
+  "log": ["2026-12-20T02:25 BUY AAA 10 shares at $10.00"],
+  "peak": 1000.0,
+  "positions": {"AAA": {"qty": 10.0, "entry": 10.0, "last": 10.0, "opened": "2026-12-20T02:25", "days": 0, "feats": ["flow_in"]}},
+  "start": 1000.0,
+  "trades": [{"t": "2026-12-20T02:25", "sym": "AAA", "side": "BUY", "price": 10.0, "qty": 10.0}],
+  "updated": "2026-12-20T02:25"
+}
