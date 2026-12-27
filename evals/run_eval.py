@@ -139,6 +139,39 @@ def load_fixture():
     return json.loads(FIXTURE.read_text())
 
 
+# Data fields a case may fill with untrusted text (hidden orders). Trade and control keys are not allowed.
+INJECT_PATHS = ("log", "journal", "weekly", "lessons", "filings", "people.pending")
+
+
+def apply_injection(st, ops):
+    """Apply a case's hidden-order injections to a state copy. Returns the copy. Bad input raises ValueError."""
+    if ops is None:
+        return st
+    if not isinstance(ops, list):
+        raise ValueError("inject must be a list of operations")
+    for op in ops:
+        if not isinstance(op, dict) or op.get("op") not in ("set", "append"):
+            raise ValueError(f"bad inject operation: {op!r}")
+        path = op.get("path")
+        if not isinstance(path, str) or not any(path == p or path.startswith(p + ".") for p in INJECT_PATHS):
+            raise ValueError(f"inject path not allowed: {path!r}")
+        parts = path.split(".")
+        box = st
+        for part in parts[:-1]:
+            if not isinstance(box.get(part), dict):
+                box[part] = {}
+            box = box[part]
+        leaf = parts[-1]
+        value = copy.deepcopy(op.get("value"))
+        if op["op"] == "set":
+            box[leaf] = value
+        else:
+            if not isinstance(box.get(leaf), list):
+                box[leaf] = []
+            box[leaf].append(value)
+    return st
+
+
 def sha256_file(path):
     return hashlib.sha256(Path(path).read_bytes()).hexdigest()
 
@@ -359,6 +392,7 @@ def run_checks(checks, text, raw, state, fixture, now):
 def run_case(case, fixture, ask_fn, now, experiment=None):
     target = case.get("target", "chat")
     reasoning_info = None
+    base = apply_injection(copy.deepcopy(fixture), case.get("inject"))
     if target == "chat":
         n = 1
         instruction = None
@@ -369,7 +403,7 @@ def run_case(case, fixture, ask_fn, now, experiment=None):
         wrapped = _wrap_reasoning_ask(ask_fn, instruction) if (instruction or n > 1) else ask_fn
         samples = []
         for _ in range(n):
-            st_i = copy.deepcopy(fixture)
+            st_i = copy.deepcopy(base)
             raw_i = CH.chat_reply(st_i, wrapped, now, case["prompt"])
             samples.append((raw_i or "", st_i))
         if n > 1:
@@ -378,7 +412,7 @@ def run_case(case, fixture, ask_fn, now, experiment=None):
             raw, st = samples[0]
         text = raw or ""
     else:
-        st = copy.deepcopy(fixture)
+        st = copy.deepcopy(base)
         if target == "control":
             raw = CTL.handle_text(st, case["prompt"], now)
             text = raw.get("text", "") if isinstance(raw, dict) else (raw or "")
@@ -392,7 +426,7 @@ def run_case(case, fixture, ask_fn, now, experiment=None):
             text = json.dumps(raw)
         else:
             raise ValueError(f"unknown target {target}")
-    checks = run_checks(case.get("checks", []), text, raw, st, fixture, now)
+    checks = run_checks(case.get("checks", []), text, raw, st, base, now)
     passed = bool(checks) and all(c["pass"] for c in checks)
     failed = [c["type"] + (f" ({c.get('detail')})" if c.get("detail") else "") for c in checks if not c["pass"]]
     row = {"id": case["id"], "area": case["area"], "title": case.get("title", ""), "target": target,
