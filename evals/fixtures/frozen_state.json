@@ -137,7 +137,9 @@
     "vcache": {},
     "calls_total": 0,
     "last_provider": null,
-    "features": {}
+    "features": {},
+    "bad_json": {},
+    "call_log": []
   },
   "lessons": "Keep sample sizes in mind. Tech trades move together. Respect the stop and be honest about losses.",
   "lessons_date": null,

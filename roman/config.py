@@ -31,6 +31,37 @@ MAX_VERDICTS_PER_DAY = 40
 AI_VETO_CONFIDENCE = 0.7
 LOW_LIFE = 0.5     # below 50% of starting money, Roman halves his trade size
 
+# --- AI job routes: pin a provider and model for each production job, in fallback order
+AI_PROVIDER_MODELS = {"gemini": "gemini-3.5-flash-lite", "groq": "openai/gpt-oss-120b",
+                      "openrouter": "openrouter/free", "mistral": "mistral-small-latest", "xai": "grok-4-fast"}
+AI_CHAT_ROUTE = [
+    ("gemini", "gemini-3.8-flash"),
+    ("groq", "openai/gpt-oss-120b"),
+    ("mistral", "mistral-small-latest"),
+    ("openrouter", "openrouter/free"),
+    ("xai", "grok-4-fast"),
+]
+AI_JSON_ROUTE = [
+    ("gemini", "gemini-3.5-flash-lite"),
+    ("gemini", "gemini-3.8-flash"),
+    ("groq", "openai/gpt-oss-120b"),
+    ("mistral", "mistral-small-latest"),
+    ("openrouter", "openrouter/free"),
+    ("xai", "grok-4-fast"),
+]
+AI_JOB_ROUTES = {
+    "chat": AI_CHAT_ROUTE,
+    "verdict": AI_JSON_ROUTE,
+    "lessons": AI_JSON_ROUTE,
+    "ideas": AI_JSON_ROUTE,
+    "discover_people": AI_JSON_ROUTE,
+    "research_topics": AI_JSON_ROUTE,
+    "proposals": AI_JSON_ROUTE,
+}
+AI_DEFAULT_ROUTE = AI_CHAT_ROUTE
+AI_BAD_JSON_LIMIT = 2          # consecutive bad JSON replies before a provider rests
+AI_BAD_JSON_REST_MINUTES = 30  # how long a provider rests after repeated bad JSON
+
 # --- financial stability rules (the "weighted coin" and risk limits)
 TAKE_PROB_MIN = 0.60      # a trade that passed every check is taken with at least this chance (heads)...
 TAKE_PROB_MAX = 0.95      # ...and up to this chance when Roman's own track record says these reasons win

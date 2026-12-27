@@ -255,14 +255,17 @@ def keys_env(monkeypatch, **kw):
     for v in LLM.ENV.values(): monkeypatch.delenv(v, raising=False)
     for k, v in kw.items(): monkeypatch.setenv(LLM.ENV[k], v)
 
-def test_brain_discovers_lite_model_and_works(monkeypatch):
+def test_brain_uses_pinned_model_for_default_job(monkeypatch):
     keys_env(monkeypatch, gemini="K1")
+    provider, model = C.AI_DEFAULT_ROUTE[0]
+    assert provider == "gemini"
     def h(m, url, kw):
         if m == "GET": return GEM_MODELS
-        assert "gemini-9-flash-lite" in url; return gem_ok("hello")
+        assert f"/models/{model}:generateContent" in url; return gem_ok("hello")
     LLM.http = FakeHttp(h)
     st = run.new_state()
     assert LLM.ask(st, MSG, T0) == "hello"
+    assert st["brain"]["last_call"] == {"provider": "gemini", "model": model}
 
 def test_brain_fails_over_between_providers_and_keys(monkeypatch):
     keys_env(monkeypatch, gemini="K1,K2", groq="G1")
@@ -298,22 +301,34 @@ def test_brain_daily_cap_and_reset(monkeypatch):
     assert LLM.ask(st, MSG, T0 + dt.timedelta(days=1)) == "ok"      # new day, fresh quota
     C.DAILY_CAPS["groq"] = 400
 
-def test_bad_gemini_model_is_dropped(monkeypatch):
+def test_bad_gemini_model_falls_to_next_route_entry(monkeypatch):
     keys_env(monkeypatch, gemini="K1")
+    models = [m for p, m in C.AI_JOB_ROUTES["verdict"] if p == "gemini"]
+    assert len(models) >= 2
+    calls = []
     def h(m, url, kw):
         if m == "GET": return GEM_MODELS
-        if "gemini-9-flash-lite" in url: return FakeResp(403)      # not free for this key
-        return gem_ok("second model")
+        calls.append(url)
+        if models[0] in url: return FakeResp(403)          # not free for this key
+        if models[1] in url: return gem_ok("second model")
+        return FakeResp(404)
     LLM.http = FakeHttp(h)
-    assert LLM.ask(run.new_state(), MSG, T0) == "second model"
+    assert LLM.ask(run.new_state(), MSG, T0, job="verdict") == "second model"
+    assert len(calls) == 2
 
-def test_openrouter_picks_free_model(monkeypatch):
+def test_openrouter_uses_pinned_model_and_env_override(monkeypatch):
     keys_env(monkeypatch, openrouter="O1")
+    pinned = next(m for p, m in C.AI_JOB_ROUTES["chat"] if p == "openrouter")
+    seen = []
     def h(m, url, kw):
         if m == "GET": return FakeResp(200, {"data": [{"id": "big/paid"}, {"id": "x/free-model:free"}]})
-        assert kw["json"]["model"] == "x/free-model:free"; return oai_ok("free one")
+        seen.append(kw["json"]["model"]); return oai_ok("free one")
     LLM.http = FakeHttp(h)
     assert LLM.ask(run.new_state(), MSG, T0) == "free one"
+    assert seen == [pinned]
+    monkeypatch.setenv("OPENROUTER_MODEL", "override/free-model")
+    assert LLM.ask(run.new_state(), MSG, T0) == "free one"
+    assert seen[-1] == "override/free-model"
 
 def test_ai_veto_and_agree():
     C.LIVE_FLIP = False
@@ -1716,8 +1731,12 @@ def test_feature_counters_track_provider_model_latency_and_cap_models(monkeypatc
     out = LLM.verdict(st, LLM.ask, NOW, "AAA", {"symbol": "AAA", "price": 1.0}, [1])
     assert out["action"] == "buy"
     fs = st["brain"]["features"]["verdict"]
+    pinned = next(m for p, m in C.AI_JOB_ROUTES["verdict"] if p == "gemini")
     assert fs["calls"] == 1 and fs["ms"] > 0
-    assert fs["models"] == {"gemini/gemini-9-flash-lite": 1}
+    assert fs["models"] == {f"gemini/{pinned}": 1}
+    assert fs["last_provider"] == "gemini" and fs["last_model"] == pinned
+    assert st["brain"]["last_call"] == {"provider": "gemini", "model": pinned}
+    assert st["brain"]["call_log"][-1]["job"] == "verdict" and st["brain"]["call_log"][-1]["model"] == pinned
     assert "K1" not in _json.dumps(st["brain"])
     assert LLM.status(st)["features"]["verdict"]["calls"] == 1
     # chat is tracked too, even when the AI is down

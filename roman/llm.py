@@ -6,8 +6,13 @@ Phase 2 additions:
   * Prompt payloads are trimmed as JSON values (never cut mid-JSON) with fit_json().
   * brain["features"] keeps compact daily-life counters per feature: calls, ms, parse_failures,
     repairs and models (provider/model call counts). No prompts, replies or keys are stored.
+
+Model routing additions:
+  * Each production job has a pinned provider/model fallback list in config.AI_JOB_ROUTES.
+  * brain["call_log"] records the provider and model used on each call (last CALL_LOG_LIMIT calls).
+  * Repeated bad JSON replies rest a provider in brain["cool"][provider] for a while.
 """
-import os, json, re, hashlib, datetime as dt, math, time
+import os, json, re, hashlib, datetime as dt, math, time, contextvars
 import requests
 from . import config as C
 
@@ -20,21 +25,50 @@ OPENAI = {"groq": ("https://api.groq.com/openai/v1", "openai/gpt-oss-120b"),
           "xai": ("https://api.x.ai/v1", None)}
 G = "https://generativelanguage.googleapis.com/v1beta"
 MODEL_LIMIT = 4            # keep at most this many model labels per feature
+CALL_LOG_LIMIT = 50        # keep this many recent call records (job, provider, model, ms)
+_ACTIVE_JOB = contextvars.ContextVar("roman_ai_job", default=None)
 
 def keys(p):
     return [k.strip() for k in os.environ.get(ENV[p], "").split(",") if k.strip()]   # several keys per provider allowed
 
 def new_brain():
-    return {"day": None, "used": {}, "cool": {}, "models": {}, "cache": {}, "vcache": {}, "calls_total": 0, "last_provider": None, "features": {}}
+    return {"day": None, "used": {}, "cool": {}, "models": {}, "cache": {}, "vcache": {}, "calls_total": 0,
+            "last_provider": None, "features": {}, "bad_json": {}, "call_log": []}
 
 def _brain(st, now):
     b = st.setdefault("brain", new_brain())
+    if not isinstance(b, dict):
+        b = new_brain(); st["brain"] = b
     if b.get("day") != now.date().isoformat():
         b["day"] = now.date().isoformat(); b["used"] = {}; b["cache"] = {}; b["vcache"] = {}
-    if not isinstance(b.get("features"), dict): b["features"] = {}
+    for k, default in (("used", {}), ("cool", {}), ("models", {}), ("cache", {}), ("vcache", {}),
+                       ("features", {}), ("bad_json", {}), ("call_log", [])):
+        if not isinstance(b.get(k), type(default)): b[k] = default
     return b
 
 def _ts(now): return (now - dt.datetime(1970, 1, 1)).total_seconds()
+
+def route_for(job=None):
+    """Return the pinned (provider, model) fallback list for a job.
+    <PROVIDER>_MODEL overrides a pinned model. LLM.ORDER limits providers (eval runs pin one)."""
+    key = job or _ACTIVE_JOB.get() or "default"
+    base = list(C.AI_JOB_ROUTES.get(key) or C.AI_DEFAULT_ROUTE)
+    out, seen, covered = [], set(), set()
+    for p, m in base:
+        if p not in ORDER or p not in ENV: continue
+        model = os.environ.get(p.upper() + "_MODEL") or m
+        if model and (p, model) not in seen:
+            out.append((p, model)); seen.add((p, model)); covered.add(p)
+    for p in ORDER:                     # a pinned provider that this job's list does not name
+        if p in covered or p not in ENV: continue
+        model = os.environ.get(p.upper() + "_MODEL") or C.AI_PROVIDER_MODELS.get(p)
+        if model and (p, model) not in seen:
+            out.append((p, model)); seen.add((p, model))
+    return out
+
+def _provider_resting(b, p, t):
+    cool = b.get("cool")
+    return isinstance(cool, dict) and cool.get(p, 0) > t
 
 def _gemini_models(b, k):
     if os.environ.get("GEMINI_MODEL"): return [os.environ["GEMINI_MODEL"]]
@@ -48,22 +82,20 @@ def _gemini_models(b, k):
     b["models"]["gemini_list"] = lst
     return lst
 
-def _gemini(k, b, messages, max_tokens):
+def _gemini(k, b, messages, max_tokens, model=None):
     sys_txt = "\n".join(m["content"] for m in messages if m["role"] == "system")
     body = {"contents": [{"role": "user" if m["role"] == "user" else "model", "parts": [{"text": m["content"]}]} for m in messages if m["role"] != "system"],
             "generationConfig": {"maxOutputTokens": max_tokens, "temperature": 0.4}}
     if sys_txt: body["systemInstruction"] = {"parts": [{"text": sys_txt}]}
-    cands, last = _gemini_models(b, k), None
-    for m in cands[:3]:
-        r = http.post(f"{G}/models/{m}:generateContent?key={k}", json=body, timeout=40)
-        if r.status_code in (400, 403, 404):          # this model isn't free/available: drop it, try the next
-            last = r; b["models"]["gemini_list"] = [x for x in cands if x != m]; continue
-        r.raise_for_status()
-        text = "".join(p.get("text", "") for p in r.json()["candidates"][0]["content"]["parts"])
-        b["last_call"] = {"provider": "gemini", "model": m}
-        return text
-    if last is not None: last.raise_for_status()
-    raise RuntimeError("no gemini model available")
+    if not model:
+        model = os.environ.get("GEMINI_MODEL") or next(iter(_gemini_models(b, k)), None)
+    if not model:
+        raise RuntimeError("no gemini model available")
+    r = http.post(f"{G}/models/{model}:generateContent?key={k}", json=body, timeout=40)
+    r.raise_for_status()
+    text = "".join(p.get("text", "") for p in r.json()["candidates"][0]["content"]["parts"])
+    b["last_call"] = {"provider": "gemini", "model": model}
+    return text
 
 def _discover(p, k, base, b):
     if p == "openrouter":
@@ -76,21 +108,22 @@ def _discover(p, k, base, b):
     b["models"][p] = model
     return model
 
-def _openai(p, k, b, messages, max_tokens):
+def _openai(p, k, b, messages, max_tokens, model=None):
     base, default = OPENAI[p]
-    model = os.environ.get(p.upper() + "_MODEL") or default or b["models"].get(p) or _discover(p, k, base, b)
+    model = model or os.environ.get(p.upper() + "_MODEL") or default or b["models"].get(p) or _discover(p, k, base, b)
     body = {"model": model, "messages": messages, "max_tokens": max_tokens, "temperature": 0.4}
     if p == "groq" and "gpt-oss" in model:   # it thinks before answering: keep that short and leave room for the answer
         body.update(reasoning_effort="low", max_tokens=max_tokens + 800)
     r = http.post(base + "/chat/completions", headers={"Authorization": "Bearer " + k}, json=body, timeout=40)
-    if r.status_code in (400, 404) and p in ("openrouter", "xai"): b["models"].pop(p, None)   # model retired: rediscover next time
     r.raise_for_status()
     text = r.json()["choices"][0]["message"]["content"]
     b["last_call"] = {"provider": p, "model": model}
     return text
 
-def ask(st, messages, now, max_tokens=400, cache=False):
-    """Returns text from the first provider/key that works today, or None (Roman carries on without AI)."""
+def ask(st, messages, now, max_tokens=400, cache=False, job=None):
+    """Returns text from the first pinned provider/model/key that works today, or None.
+    Each job follows its fallback list from config.AI_JOB_ROUTES. A provider resting in
+    brain["cool"] after repeated bad JSON is skipped until the rest ends."""
     b = _brain(st, now)
     b["last_call"] = None
     ck = hashlib.sha1(json.dumps(messages, sort_keys=True).encode()).hexdigest()[:16]
@@ -98,15 +131,22 @@ def ask(st, messages, now, max_tokens=400, cache=False):
         b["last_call"] = {"provider": "cache", "model": None}
         return b["cache"][ck]
     t = _ts(now)
-    for p in ORDER:
+    for p, model in route_for(job):
         if b["used"].get(p, 0) >= C.DAILY_CAPS.get(p, 50): continue       # saving today's free quota
-        for k in keys(p):
+        if _provider_resting(b, p, t): continue                          # resting after repeated bad JSON
+        provider_keys = keys(p)
+        if not provider_keys: continue
+        for k in provider_keys:
             kid = p + hashlib.sha1(k.encode()).hexdigest()[:6]
             if b["cool"].get(kid, 0) > t: continue                          # resting after an error
             try:
-                text = _gemini(k, b, messages, max_tokens) if p == "gemini" else _openai(p, k, b, messages, max_tokens)
+                text = _gemini(k, b, messages, max_tokens, model) if p == "gemini" else _openai(p, k, b, messages, max_tokens, model)
             except requests.HTTPError as e:
                 code = getattr(e.response, "status_code", 0) or 0
+                if code in (400, 404):
+                    break                                                    # pinned model unavailable: try the next route entry
+                if p == "gemini" and code == 403:
+                    continue                                                 # model may not be free for this key: try the next key/model
                 b["cool"][kid] = t + (86400 if code in (401, 403) else 900 if code == 429 else 300)
                 continue
             except Exception:
@@ -115,7 +155,7 @@ def ask(st, messages, now, max_tokens=400, cache=False):
             if text and text.strip():
                 b["used"][p] = b["used"].get(p, 0) + 1; b["calls_total"] += 1; b["last_provider"] = p
                 if not isinstance(b.get("last_call"), dict):
-                    b["last_call"] = {"provider": p, "model": b.get("models", {}).get(p)}
+                    b["last_call"] = {"provider": p, "model": model}
                 if cache: b["cache"][ck] = text
                 return text.strip()
     return None
@@ -124,7 +164,8 @@ def status(st):
     b = st.get("brain") or new_brain()
     have = [p for p in ORDER if keys(p)]
     feats = b.get("features") if isinstance(b.get("features"), dict) else {}
-    return {"providers": have, "used_today": b.get("used", {}), "last": b.get("last_provider"), "total": b.get("calls_total", 0), "features": feats}
+    return {"providers": have, "used_today": b.get("used", {}), "last": b.get("last_provider"), "total": b.get("calls_total", 0),
+            "features": feats, "last_call": b.get("last_call")}
 
 # ---------- compact per-feature counters ----------
 def _feature_box(b, feature):
@@ -135,6 +176,8 @@ def _feature_box(b, feature):
     for k, default in (("calls", 0), ("ms", 0.0), ("parse_failures", 0), ("repairs", 0)):
         if not isinstance(fs.get(k), (int, float)) or isinstance(fs.get(k), bool): fs[k] = default
     if not isinstance(fs.get("models"), dict): fs["models"] = {}
+    for k in ("last_model", "last_provider"):
+        if k not in fs or (fs[k] is not None and not isinstance(fs[k], str)): fs[k] = None
     return fs
 
 def _inc(fs, key, n=1):
@@ -144,29 +187,66 @@ def _bump(st, now, feature, key, n=1):
     b = _brain(st, now)
     _inc(_feature_box(b, feature), key, n)
 
+def _last_provider(st, feature):
+    b = st.get("brain") if isinstance(st, dict) else None
+    feats = b.get("features") if isinstance(b, dict) else None
+    fs = feats.get(feature) if isinstance(feats, dict) else None
+    return fs.get("last_provider") if isinstance(fs, dict) else None
+
+def _note_bad_json(st, now, provider):
+    """Count a bad JSON reply from a provider. Rest the provider after too many in a row."""
+    if provider not in ENV:
+        return
+    b = _brain(st, now)
+    bad = b["bad_json"]
+    n = bad.get(provider, 0)
+    n = (n if isinstance(n, int) and not isinstance(n, bool) else 0) + 1
+    if n >= C.AI_BAD_JSON_LIMIT:
+        b["cool"][provider] = _ts(now) + C.AI_BAD_JSON_REST_MINUTES * 60
+        bad[provider] = 0
+    else:
+        bad[provider] = n
+
+def _note_good_json(st, now, provider):
+    """A valid JSON reply clears the provider's bad JSON streak."""
+    if provider not in ENV:
+        return
+    _brain(st, now)["bad_json"][provider] = 0
+
 def tracked_ask(st, now, feature, ask_fn, messages, max_tokens=400):
-    """Call ask_fn once and record compact feature counters in brain["features"].
-    Counters: calls, ms (total wall time), parse_failures, repairs, models {provider/model: calls}.
-    Only counts are stored: no prompts, replies or keys."""
+    """Call ask_fn once and record compact feature counters plus the model used on this call.
+    Counters: calls, ms (total wall time), parse_failures, repairs, models {provider/model: calls},
+    last_provider and last_model. Each call adds {t, job, provider, model, ms} to brain["call_log"].
+    Only names and counts are stored: no prompts, replies or keys."""
     b = _brain(st, now)
     b["last_call"] = None
     t0 = time.perf_counter()
+    token = _ACTIVE_JOB.set(feature)
     try:
         text = ask_fn(st, messages, now, max_tokens)
     finally:
+        _ACTIVE_JOB.reset(token)
         elapsed = max(0.001, round((time.perf_counter() - t0) * 1000, 3))
-        last = b.pop("last_call", None)
+        last = b.get("last_call")
         last = last if isinstance(last, dict) else {}
         fs = _feature_box(b, feature)
         _inc(fs, "calls")
         fs["ms"] = round(fs["ms"] + elapsed, 3)
         provider, model = last.get("provider"), last.get("model")
+        provider = provider if isinstance(provider, str) and provider else None
+        model = model if isinstance(model, str) and model else None
         label = f"{provider}/{model}" if provider and model else (provider or "unknown")
         models = fs["models"]
         models[label] = (models.get(label, 0) if isinstance(models.get(label), int) else 0) + 1
         if len(models) > MODEL_LIMIT:
             top = sorted(models.items(), key=lambda kv: (-kv[1], kv[0]))[:MODEL_LIMIT]
             models.clear(); models.update(dict(top))
+        fs["last_provider"], fs["last_model"] = provider, model
+        b["last_call"] = last or None
+        log = b["call_log"]
+        log.append({"t": now.isoformat(timespec="minutes"), "job": feature,
+                    "provider": provider, "model": model, "ms": elapsed})
+        del log[:-CALL_LOG_LIMIT]
     return text
 
 # ---------- JSON helpers, schema validation and token-safe trimming ----------
@@ -242,25 +322,31 @@ def _validate_json_text(text, validate):
 def _ask_json(st, ask_fn, now, feature, messages, max_tokens, validate, schema_hint, first_reply=None):
     """Call the model for a JSON job. Validate the reply. If invalid, send at most ONE repair request.
     Returns the validated/normalized value or None. Every call updates feature counters; invalid replies
-    add to parse_failures and the single repair adds to repairs."""
+    add to parse_failures, the single repair adds to repairs, and repeated bad JSON rests the provider."""
     text = tracked_ask(st, now, feature, ask_fn, messages, max_tokens)
     if not text:
         return None                      # no AI answered: no parse failure, no repair
+    provider = _last_provider(st, feature)
     if first_reply:
         first_reply()
     value, err = _validate_json_text(text, validate)
     if err is None:
+        _note_good_json(st, now, provider)
         return value
     _bump(st, now, feature, "parse_failures")
     _bump(st, now, feature, "repairs")
+    _note_bad_json(st, now, provider)
     repair = _repair_messages(messages, text, err, schema_hint)
     text2 = tracked_ask(st, now, feature, ask_fn, repair, max_tokens)
     if not text2:
         return None
+    provider2 = _last_provider(st, feature)
     value, err = _validate_json_text(text2, validate)
     if err is None:
+        _note_good_json(st, now, provider2)
         return value
     _bump(st, now, feature, "parse_failures")
+    _note_bad_json(st, now, provider2)
     return None
 
 # ---------- JSON schemas ----------
