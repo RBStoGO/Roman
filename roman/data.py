@@ -1,4 +1,6 @@
-import xml.etree.ElementTree as ET
+import datetime as dt, threading, xml.etree.ElementTree as ET
+from . import config as C
+
 def with_latest(rows, price):
     """Swap the newest bar's close for a fresher price (e.g. overnight). Ignores crazy jumps (bad data)."""
     if not rows or not price or price <= 0: return rows
@@ -7,18 +9,145 @@ def with_latest(rows, price):
     return rows[:-1] + [(price, v)]
 
 STATS = {"yfinance": 0, "yahoo_direct": 0, "stooq": 0, "failed": 0}   # which source answered (shown on the dashboard)
+_LOCK = threading.Lock()          # guards data_guard while fetch_many uses worker threads
+_LOCAL = threading.local()        # quote time from the source call on this thread
+
+# ---------- price guard: quote times, pauses, freshness ----------
+def _as_utc(d):
+    if not isinstance(d, dt.datetime): return None
+    return d.astimezone(dt.timezone.utc).replace(tzinfo=None) if d.tzinfo else d
+
+def _parse_ts(v):
+    if isinstance(v, dt.datetime): return _as_utc(v)
+    if not isinstance(v, str) or not v.strip(): return None
+    try: return _as_utc(dt.datetime.fromisoformat(v.strip().replace("Z", "+00:00")))
+    except ValueError: return None
+
+def _now(now=None):
+    d = _parse_ts(now) if now is not None else None
+    return d or dt.datetime.now(dt.timezone.utc).replace(tzinfo=None)
+
+def _iso(d): return _as_utc(d).isoformat(timespec="minutes")
+
+def _guard(st):
+    if not isinstance(st, dict): return None
+    g = st.setdefault("data_guard", {})
+    if not isinstance(g, dict): g = {}; st["data_guard"] = g
+    for k in ("sources", "symbols", "quotes"):
+        if not isinstance(g.get(k), dict): g[k] = {}
+    return g
+
+def _guard_read(st):
+    g = st.get("data_guard") if isinstance(st, dict) else None
+    return g if isinstance(g, dict) else {}
+
+def _record_quote(g, sym, src, as_of, run_at):
+    if g is None: return
+    at = _as_utc(as_of) or run_at
+    with _LOCK:
+        g["quotes"][sym] = {"at": _iso(at), "src": src, "run": _iso(run_at)}
+
+def note_quote(st, sym, now):
+    """Fallback for a fetcher that gives no quote time: mark this quote as fetched now."""
+    g = _guard(st)
+    if g is None: return
+    t = _now(now); mark = _iso(t)
+    with _LOCK:
+        q = g["quotes"].get(sym)
+        if isinstance(q, dict) and q.get("run") == mark: return    # source already gave its own time
+        g["quotes"][sym] = {"at": mark, "src": "fetch", "run": mark}
+
+def prune_quotes(st, keep):
+    g = _guard_read(st); quotes = g.get("quotes") if isinstance(g.get("quotes"), dict) else None
+    if not quotes: return
+    with _LOCK:
+        for s in list(quotes):
+            if s not in keep: quotes.pop(s, None)
+
+def price_problem(st, sym, now):
+    """Why a quote cannot be used for a trade, or '' when it is fresh enough."""
+    g = _guard_read(st); quotes = g.get("quotes") if isinstance(g.get("quotes"), dict) else {}
+    q = quotes.get(sym) if isinstance(quotes, dict) else None
+    at = _parse_ts(q.get("at")) if isinstance(q, dict) else None
+    if at is None: return "no quote time for this symbol"
+    t = _now(now); age = (t - at).total_seconds()
+    if age < -300: return f"quote time is in the future ({q.get('at')})"
+    if age > C.MAX_PRICE_AGE_MINUTES * 60:
+        return f"stale price data (last quote {q.get('at')}, {int(age // 60)} min old)"
+    return ""
+
+def symbol_paused(st, sym, now):
+    g = _guard_read(st); syms = g.get("symbols") if isinstance(g.get("symbols"), dict) else {}
+    e = syms.get(sym) if isinstance(syms, dict) else None
+    until = _parse_ts(e.get("paused_until")) if isinstance(e, dict) else None
+    return bool(until and _now(now) < until)
+
+def note_symbol_ok(st, sym):
+    g = _guard(st)
+    if g is None: return
+    with _LOCK: g["symbols"].pop(sym, None)
+
+def note_symbol_fail(st, sym, now, msg=""):
+    """Count one failed fetch. Returns True when this failure starts a new pause."""
+    g = _guard(st)
+    if g is None: return False
+    t = _now(now); mark = _iso(t)
+    with _LOCK:
+        e = g["symbols"].setdefault(sym, {"fails": 0})
+        e["fails"] = int(e.get("fails") or 0) + 1
+        e["last"] = mark; e["msg"] = str(msg)[:120]
+        if e["fails"] >= C.DATA_FAIL_LIMIT:
+            prev = _parse_ts(e.get("paused_until"))
+            e["paused_until"] = _iso(t + dt.timedelta(minutes=C.DATA_PAUSE_MINUTES))
+            return not (prev and prev > t)
+        return False
+
+def _source_paused(g, name, now):
+    if g is None: return False
+    e = g["sources"].get(name)
+    until = _parse_ts(e.get("paused_until")) if isinstance(e, dict) else None
+    return bool(until and now < until)
+
+def _source_ok(g, name):
+    if g is None: return
+    with _LOCK: g["sources"].pop(name, None)
+
+def _source_fail(g, name, now, msg=""):
+    if g is None: return
+    with _LOCK:
+        e = g["sources"].setdefault(name, {"fails": 0})
+        e["fails"] = int(e.get("fails") or 0) + 1
+        e["last"] = _iso(now); e["msg"] = str(msg)[:120]
+        if e["fails"] >= C.DATA_FAIL_LIMIT:
+            e["paused_until"] = _iso(now + dt.timedelta(minutes=C.DATA_PAUSE_MINUTES))
+
+def _missing_symbol(e):
+    """A bad or delisted symbol is not a data-source outage."""
+    if getattr(getattr(e, "response", None), "status_code", None) in (400, 404): return True
+    name = type(e).__name__.lower()
+    return "missing" in name or "notfound" in name or "not_found" in name
+
+def _bar_time(v):
+    try: v = v.to_pydatetime()
+    except Exception: pass
+    return _as_utc(v) if isinstance(v, dt.datetime) else None
 
 def _yf(sym, period):
     import yfinance as yf
     t = yf.Ticker(sym)
     df = t.history(period=period, auto_adjust=True).dropna(subset=["Close"])
     rows = [(float(c), float(v)) for c, v in zip(df["Close"], df["Volume"])]
+    at = _bar_time(df.index[-1]) if len(df) else None
     if period != "max" and rows:
         try:
             q = t.history(period="1d", interval="5m", prepost=True).dropna(subset=["Close"])
-            if len(q): rows = with_latest(rows, float(q["Close"].iloc[-1]))
+            if len(q):
+                fresh = with_latest(rows, float(q["Close"].iloc[-1]))
+                if fresh is not rows:
+                    rows = fresh; at = _bar_time(q.index[-1]) or at
         except Exception:
             pass
+    _LOCAL.as_of = at
     return rows
 
 def _yahoo_direct(sym, period):
@@ -33,6 +162,15 @@ def _yahoo_direct(sym, period):
             r.raise_for_status()
             res = r.json()["chart"]["result"][0]
             q = res["indicators"]["quote"][0]
+            meta = res.get("meta") or {}
+            stamp = meta.get("regularMarketTime") or meta.get("postMarketTime")
+            if not isinstance(stamp, (int, float)):
+                stamps = res.get("timestamp") or []
+                stamp = next((x for x in reversed(stamps) if isinstance(x, (int, float))), None)
+            try:
+                _LOCAL.as_of = dt.datetime.fromtimestamp(float(stamp), dt.timezone.utc).replace(tzinfo=None) if stamp else None
+            except (TypeError, ValueError, OSError, OverflowError):
+                _LOCAL.as_of = None
             return [(float(c), float(v or 0)) for c, v in zip(q["close"], q["volume"]) if c is not None]
         except Exception as e:
             last = e
@@ -44,27 +182,49 @@ def _stooq(sym, period):
     if sym.endswith("=F") or "-USD" in sym or sym.startswith("^"): return []
     r = requests.get(f"https://stooq.com/q/d/l/?s={sym.lower().replace('-', '.')}.us&i=d", timeout=20)
     r.raise_for_status()
-    rows = []
+    rows, at = [], None
     for line in r.text.splitlines()[1:]:
         p = line.split(",")
         if len(p) >= 6:
-            try: rows.append((float(p[4]), float(p[5])))
+            try:
+                rows.append((float(p[4]), float(p[5])))
+                d = dt.date.fromisoformat(p[0].strip()[:10])
+                at = dt.datetime(d.year, d.month, d.day)
             except ValueError: continue
+    _LOCAL.as_of = at
     return rows if period == "max" else rows[-260:]
 
-def history(sym, period="max"):
-    """Returns list of (close, volume). Tries yfinance, then Yahoo directly, then Stooq, so one source going down doesn't blind Roman."""
+def history(sym, period="max", state=None, now=None):
+    """Returns list of (close, volume). Tries yfinance, then Yahoo directly, then Stooq, so one source going down doesn't blind Roman.
+    With state and now it records quote times and pauses a source after repeated failures."""
+    tnow = _now(now); g = _guard(state)
     errs = []
     for name, fn in (("yfinance", _yf), ("yahoo_direct", _yahoo_direct), ("stooq", _stooq)):
+        if _source_paused(g, name, tnow):
+            errs.append(f"{name}: paused")
+            continue
+        _LOCAL.as_of = None
         try:
             rows = fn(sym, period)
             if rows and len(rows) >= 5:
                 STATS[name] += 1
+                _source_ok(g, name)
+                if period != "max":
+                    _record_quote(g, sym, name, getattr(_LOCAL, "as_of", None), tnow)
                 return rows
         except Exception as e:
             errs.append(f"{name}: {str(e)[:60]}")
+            if not _missing_symbol(e):
+                _source_fail(g, name, tnow, str(e))
     STATS["failed"] += 1
     raise RuntimeError("all data sources failed (" + "; ".join(errs) + ")")
+
+def fetcher(st, now=None):
+    """Bind fetch(sym, period) to a state so quote times and source pauses are saved with it."""
+    fixed = _now(now) if now is not None else None
+    def fetch(sym, period="max"):
+        return history(sym, period, state=st, now=fixed)
+    return fetch
 
 def news(sym, limit=10):
     import requests

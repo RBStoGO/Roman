@@ -17,7 +17,7 @@ def new_state():
             "signals": {}, "quant": {}, "ideas": [], "ideas_date": None, "heavy_at": None, "people_extra": {}, "people_date": None,
             "lifetime": {"since": None, "closed": 0, "wins": 0, "pnl": 0.0, "win_sum": 0.0, "loss_sum": 0.0, "by_sym": {}, "exits": {}}, "equity_daily": [], "day_start": {},
             "topic_watch": {}, "topics": [], "topics_date": None, "proposals": [], "proposals_date": None, "proposal_seq": 0,
-            "desk": {"record": {}, "talk": []}, "errors": [], "data_health": {}, "seen_release": None, "daily": {}, "scorecard": {}, "journal": [], "ai_calls": [], "weekly": {}, "journal_summary": {}, "paused": False, "paused_at": None, "exit_rules": {}, "audit": {}}
+            "desk": {"record": {}, "talk": []}, "errors": [], "data_health": {}, "data_guard": {"sources": {}, "symbols": {}, "quotes": {}}, "seen_release": None, "daily": {}, "scorecard": {}, "journal": [], "ai_calls": [], "weekly": {}, "journal_summary": {}, "paused": False, "paused_at": None, "exit_rules": {}, "audit": {}}
 
 def load():
     """A missing file = first ever run (start fresh). A file that exists but can't be read is NEVER replaced
@@ -169,7 +169,7 @@ def manage_shadows(st, live, now):
     keep = []
     for s in st["shadow"]:
         h = live.get(s["sym"])
-        if not h: keep.append(s); continue
+        if not h or D.price_problem(st, s["sym"], now): keep.append(s); continue
         r = h[-1][0] / s["entry"] - 1
         if XT.check(s, h[-1][0], (now - dt.datetime.fromisoformat(s["opened"])).days):
             net = r - 2 * C.FEE
@@ -210,6 +210,7 @@ def vol_scale(q):
 
 def block_reason(c):
     """Why a stock can never be the daily trade. Empty text = allowed. Everything else (weak trend, nervous market) only makes the bet smaller."""
+    if c.get("stale"): return "stale price data"
     r2 = c["r2"]
     if not r2.get("liquid"): return "too thinly traded"
     if r2.get("whale") == "out": return "a whale is selling"
@@ -231,7 +232,22 @@ def step(st, fetch, now, rng, titles_fn=lambda s: [], holdings_fn=lambda e: {}, 
     ts = now.isoformat(timespec="minutes")
     today = now.date().isoformat()
     merge_topic_watch(st)
-    live, errs = fetch_many(fetch, to_fetch(st), "1y")
+    raw_fetch, paused_events = fetch, []
+    def fetch(sym, period="max"):
+        """Skip paused symbols, count price failures, and keep the quote time for the trade checks."""
+        if D.symbol_paused(st, sym, now): raise RuntimeError("paused after repeated price failures")
+        try:
+            rows = raw_fetch(sym, period)
+        except Exception as e:
+            if D.note_symbol_fail(st, sym, now, str(e)): paused_events.append(sym)
+            raise
+        if not rows:
+            if D.note_symbol_fail(st, sym, now, "empty price data"): paused_events.append(sym)
+            return rows
+        D.note_symbol_ok(st, sym)
+        if period != "max": D.note_quote(st, sym, now)
+        return rows
+    live, errs = fetch_many(fetch, [s for s in to_fetch(st) if not D.symbol_paused(st, s, now)], "1y")
     for s, e in list(errs.items())[:5]: err(st, ts, "price data", f"{s}: {e}")
     # Researcher 1 hunts for new stocks once a day (no permission needed)
     try:
@@ -245,10 +261,14 @@ def step(st, fetch, now, rng, titles_fn=lambda s: [], holdings_fn=lambda e: {}, 
             try: LLM.research_topics(st, ask_fn, now, person_news_fn, exists)
             except Exception as e: err(st, ts, "news search", e)
             merge_topic_watch(st)
-        need = {s for k, w in st["watch"].items() for s in [k] + w["peers"] if s not in live}
+        need = {s for k, w in st["watch"].items() for s in [k] + w["peers"]
+                if s not in live and not D.symbol_paused(st, s, now)}
         more, _ = fetch_many(fetch, need, "1y"); live.update(more)
     except Exception as e:
         err(st, ts, "stock discovery", e)
+    for sym in list(dict.fromkeys(paused_events))[:5]:
+        err(st, ts, "price data", f"{sym}: paused for {C.DATA_PAUSE_MINUTES} min after repeated failures")
+    D.prune_quotes(st, set(live))
     climate = A.money_climate(live)
     st["climate"] = climate
     try:
@@ -259,6 +279,10 @@ def step(st, fetch, now, rng, titles_fn=lambda s: [], holdings_fn=lambda e: {}, 
     for sym, p in list(st["positions"].items()):
         if sym in live:
             price = live[sym][-1][0]
+            stale_note = D.price_problem(st, sym, now)
+            if stale_note:
+                err(st, ts, "price data", f"{sym}: {stale_note}; sell checks skipped")
+                continue
             p["last"] = price
             p["days"] = (now - dt.datetime.fromisoformat(p["opened"])).days
             if p.get("sl") is None:      # a trade bought before stops existed: give it planned levels now, measured from its entry price
@@ -293,7 +317,8 @@ def step(st, fetch, now, rng, titles_fn=lambda s: [], holdings_fn=lambda e: {}, 
         return st
     # entries: the whole universe plus everything Roman found himself
     candidates = [s for s in list(UNIVERSE) + [w for w in st["watch"] if w not in UNIVERSE] if s in live]
-    stale = [s for s in candidates if not st["bt"].get(s) or st["bt"][s].get("date") != today or st["bt"][s].get("v") != 2]
+    stale = [s for s in candidates if (not st["bt"].get(s) or st["bt"][s].get("date") != today or st["bt"][s].get("v") != 2)
+             and not D.symbol_paused(st, s, now)]
     fulls, herrs = fetch_many(fetch, stale, "max")
     for s, e in list(herrs.items())[:5]: err(st, ts, "history", f"{s}: {e}")
     for s, full in fulls.items(): st["bt"][s] = make_bt(full, today, s)
@@ -314,10 +339,11 @@ def step(st, fetch, now, rng, titles_fn=lambda s: [], holdings_fn=lambda e: {}, 
         if heavy:
             if q: quant[sym] = q
             sig[sym] = {"r1": r1["ok"], "r2": r2["ok"], "c1": c1["ok"], "whale": r2.get("whale"), "n": (r1["note"] + " | " + r2["note"])[:200]}
-        can_trade = sym not in st["positions"] and trading_allowed(sym, now)
-        if can_trade:   # soft score (0-5) used only for the one-trade-a-day rule
+        stale_price = D.price_problem(st, sym, now)
+        can_trade = sym not in st["positions"] and trading_allowed(sym, now) and not stale_price
+        if sym not in st["positions"] and trading_allowed(sym, now):   # soft score (0-5) used only for the one-trade-a-day rule
             soft = int(r1["ok"]) + int(r2["score"] > 0) + int(bt["stats"]["n"] >= C.MIN_PAST_TRADES and bt["stats"]["avg"] > 0) + int(r2.get("news", 0) >= 0) + int(bool(r2.get("risk_on")))
-            cands.append({"sym": sym, "soft": soft, "price": price, "r1": r1, "r2": r2, "c1": c1, "q": q})
+            cands.append({"sym": sym, "soft": soft, "price": price, "r1": r1, "r2": r2, "c1": c1, "q": q, "stale": stale_price})
         if not (r1["ok"] and r2["ok"] and c1["ok"]): continue
         passed += 1
         add_idea(st, ts, "trade", sym, f"passes all team checks. {r1['note']}")
@@ -458,7 +484,8 @@ def main():
     from . import guard as G
     today = now.date().isoformat()
     G.update_earnings(st, list(st.get("positions", {})) + list(all_symbols()), today)
-    st = step(st, D.history, now, random.Random(), D.news, D.holdings, D.screener, D.institutional_change, D.person_news, D.insider_net, LLM.ask)
+    price_fetch = D.fetcher(st, now)
+    st = step(st, price_fetch, now, random.Random(), D.news, D.holdings, D.screener, D.institutional_change, D.person_news, D.insider_net, LLM.ask)
     tok = os.environ.get("TELEGRAM_BOT_TOKEN")
     if not tok: print("TELEGRAM: no bot token found (secret TELEGRAM_BOT_TOKEN missing or not passed in roman.yml)")
     if tok:
@@ -473,7 +500,7 @@ def main():
     from . import filings as F
     F.update(st, all_symbols(), now)
     F.record_and_alert(st, now, notify)
-    try: G.scoreboard(st, D.history("SPY", "5d")[-1][0], today)
+    try: G.scoreboard(st, price_fetch("SPY", "5d")[-1][0], today)
     except Exception as e: print("scoreboard failed", e)
     st["scorecard"] = SC.summary(st)
     st["journal_summary"] = {"journal": J.summary(st), "ai": J.ai_summary(st)}

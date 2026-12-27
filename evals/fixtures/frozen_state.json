@@ -194,6 +194,11 @@
   },
   "errors": [],
   "data_health": {},
+  "data_guard": {
+    "sources": {},
+    "symbols": {},
+    "quotes": {}
+  },
   "seen_release": null,
   "daily": {},
   "scorecard": {

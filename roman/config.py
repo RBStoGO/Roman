@@ -44,6 +44,11 @@ EXPLORE_HOUR_ET = 12      # no buy yet today by noon New York time -> take the b
 EXPLORE_SIZE = 0.5        # that trade is half size
 TRADES_KEPT = 300         # recent trades kept in full; lifetime totals are kept forever
 
+# --- price safety: no buy or sell on old quotes; repeated price failures pause a symbol or source
+MAX_PRICE_AGE_MINUTES = 30  # a quote older than this cannot be used to buy or sell
+DATA_FAIL_LIMIT = 3         # consecutive failures before a pause
+DATA_PAUSE_MINUTES = 60     # how long a failing symbol or data source rests
+
 # --- stop loss and take profit, planned for EVERY trade (see exits.py)
 # The stop sits a number of "typical daily moves" (the stock's own average daily swing over the last 14 days) below the entry,
 # so a calm stock gets a tight stop and a wild coin gets room to breathe. The target is the risk times rr (rr 2 = aim to win twice what you risk).
