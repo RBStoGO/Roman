@@ -59,8 +59,8 @@ AI_JOB_ROUTES = {
     "proposals": AI_JSON_ROUTE,
 }
 AI_DEFAULT_ROUTE = AI_CHAT_ROUTE
-AI_BAD_JSON_LIMIT = 2          # consecutive bad JSON replies before a provider rests
-AI_BAD_JSON_REST_MINUTES = 30  # how long a provider rests after repeated bad JSON
+AI_BAD_JSON_LIMIT = 2          # consecutive bad JSON replies from one provider/model before that pair rests
+AI_BAD_JSON_REST_MINUTES = 30  # how long a provider/model pair rests after repeated bad JSON
 
 # --- financial stability rules (the "weighted coin" and risk limits)
 TAKE_PROB_MIN = 0.60      # a trade that passed every check is taken with at least this chance (heads)...
@@ -79,6 +79,9 @@ TRADES_KEPT = 300         # recent trades kept in full; lifetime totals are kept
 MAX_PRICE_AGE_MINUTES = 30  # a quote older than this cannot be used to buy or sell
 DATA_FAIL_LIMIT = 3         # consecutive failures before a pause
 DATA_PAUSE_MINUTES = 60     # how long a failing symbol or data source rests
+DATA_BREAKER_FAILURES = 6      # price fetches in a row that all fail before new trades pause
+DATA_BREAKER_PAUSE_MINUTES = 30  # how long new trades pause after a data outage
+MISSING_SYMBOL_RECHECK_HOURS = 24  # re-check a ticker that returned "not found" after this many hours
 
 # --- stop loss and take profit, planned for EVERY trade (see exits.py)
 # The stop sits a number of "typical daily moves" (the stock's own average daily swing over the last 14 days) below the entry,

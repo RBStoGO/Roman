@@ -722,21 +722,25 @@ def test_failures_reach_the_dashboard_error_log():
     assert out["errors"] and out["errors"][0]["w"] == "price data" and not out["dead"]
 
 def _use(monkeypatch, **fns):
-    for k, v in fns.items(): monkeypatch.setattr(DATA, k, v)
-    DATA.STATS.update({"yfinance": 0, "yahoo_direct": 0, "stooq": 0, "failed": 0})
+    base = {"_yf": _boom, "_yahoo_direct": _boom, "_stooq": _boom, "_stockanalysis": _boom}
+    base.update(fns)
+    for k, v in base.items(): monkeypatch.setattr(DATA, k, v)
+    DATA.STATS.update({"yfinance": 0, "yahoo_direct": 0, "stooq": 0, "stockanalysis": 0, "failed": 0})
 GOOD = [(float(i + 1), 10.0) for i in range(30)]
 def _boom(*a): raise RuntimeError("down")
 
 def test_data_comes_from_the_first_source_that_works(monkeypatch):
-    _use(monkeypatch, _yf=lambda s, p: GOOD, _yahoo_direct=_boom, _stooq=_boom)
+    _use(monkeypatch, _yf=lambda s, p: GOOD)
     assert DATA.history("AAPL", "1y") == GOOD and DATA.STATS["yfinance"] == 1
-    _use(monkeypatch, _yf=_boom, _yahoo_direct=lambda s, p: GOOD, _stooq=_boom)
+    _use(monkeypatch, _yahoo_direct=lambda s, p: GOOD)
     assert DATA.history("AAPL", "1y") == GOOD and DATA.STATS["yahoo_direct"] == 1
-    _use(monkeypatch, _yf=lambda s, p: [], _yahoo_direct=_boom, _stooq=lambda s, p: GOOD)     # empty answer counts as down
+    _use(monkeypatch, _yf=lambda s, p: [], _stooq=lambda s, p: GOOD)     # empty answer counts as down
     assert DATA.history("AAPL", "1y") == GOOD and DATA.STATS["stooq"] == 1
+    _use(monkeypatch, _stockanalysis=lambda s, p: GOOD)
+    assert DATA.history("AAPL", "1y") == GOOD and DATA.STATS["stockanalysis"] == 1
 
 def test_all_sources_down_is_reported_not_hidden(monkeypatch):
-    _use(monkeypatch, _yf=_boom, _yahoo_direct=_boom, _stooq=_boom)
+    _use(monkeypatch)
     with pytest.raises(RuntimeError) as e: DATA.history("AAPL", "1y")
     assert "all data sources failed" in str(e.value) and DATA.STATS["failed"] == 1
 
@@ -755,6 +759,7 @@ def test_backup_parsers_read_real_looking_replies(monkeypatch):
     monkeypatch.setattr(requests, "get", lambda url, **k: (_ for _ in ()).throw(AssertionError("no web call expected")) if "BTC" in url else _Resp(text=csv))
     rows = DATA._stooq("BRK-B", "max"); assert rows[0] == (1.5, 100.0) and len(rows) == 10
     assert DATA._stooq("BTC-USD", "max") == [] and DATA._stooq("ES=F", "max") == [] and DATA._stooq("^VIX", "max") == []
+    assert not DATA.valid_symbol("BAD SYMBOL!") and not DATA.valid_symbol("aapl") and DATA.valid_symbol("BRK-B") and DATA.valid_symbol("^VIX")
 
 def test_release_notes_tell_rohan_once(tmp_path, monkeypatch):
     p = tmp_path / "releases.json"; p.write_text(_json.dumps({"releases": [{"version": "v1", "notes": "first"}]}))

@@ -19,7 +19,7 @@ def fake_fetch(kind="up"):
     return f
 
 def _reset_stats(monkeypatch):
-    monkeypatch.setattr(D, "STATS", {"yfinance": 0, "yahoo_direct": 0, "stooq": 0, "failed": 0})
+    monkeypatch.setattr(D, "STATS", {"yfinance": 0, "yahoo_direct": 0, "stooq": 0, "stockanalysis": 0, "failed": 0})
 
 def _boom(*a): raise RuntimeError("down")
 GP = [(float(i + 1), 10.0) for i in range(30)]
@@ -36,6 +36,7 @@ def test_stale_quote_blocks_buys_and_daily_trade(monkeypatch):
         monkeypatch.setattr(D, "_yf", old_yf)
         monkeypatch.setattr(D, "_yahoo_direct", _boom)
         monkeypatch.setattr(D, "_stooq", _boom)
+        monkeypatch.setattr(D, "_stockanalysis", _boom)
         st = run.new_state()
         out = run.step(st, D.fetcher(st, LATE), LATE, random.Random(3))
         assert out["trades"] == [] and not any(t["side"] == "BUY" for t in out["trades"])
@@ -65,6 +66,7 @@ def test_sell_waits_for_a_fresh_quote(monkeypatch):
         monkeypatch.setattr(D, "_yf", old_yf)
         monkeypatch.setattr(D, "_yahoo_direct", _boom)
         monkeypatch.setattr(D, "_stooq", _boom)
+        monkeypatch.setattr(D, "_stockanalysis", _boom)
         st = run.step(st, D.fetcher(st, t2), t2, random.Random(1))
         assert sym in st["positions"] and not any(t["side"] == "SELL" for t in st["trades"])
         assert any("sell checks skipped" in e["m"] for e in st["errors"] if e["w"] == "price data")
@@ -123,6 +125,7 @@ def test_stale_source_is_paused_then_retried(monkeypatch):
     monkeypatch.setattr(D, "_yf", bad_yf)
     monkeypatch.setattr(D, "_yahoo_direct", good_yahoo)
     monkeypatch.setattr(D, "_stooq", _boom)
+    monkeypatch.setattr(D, "_stockanalysis", _boom)
     st = run.new_state()
     fetch = D.fetcher(st, NOW)
     for _ in range(C.DATA_FAIL_LIMIT):
@@ -156,6 +159,7 @@ def test_source_success_clears_failures_and_404_does_not_pause(monkeypatch):
     monkeypatch.setattr(D, "_yf", flaky)
     monkeypatch.setattr(D, "_yahoo_direct", _boom)
     monkeypatch.setattr(D, "_stooq", _boom)
+    monkeypatch.setattr(D, "_stockanalysis", _boom)
     st = run.new_state(); fetch = D.fetcher(st, NOW)
     for _ in range(2):
         with pytest.raises(RuntimeError): fetch("AAPL", "1y")
@@ -168,6 +172,7 @@ def test_source_success_clears_failures_and_404_does_not_pause(monkeypatch):
     monkeypatch.setattr(D, "_yf", missing)
     monkeypatch.setattr(D, "_yahoo_direct", missing)
     monkeypatch.setattr(D, "_stooq", missing)
+    monkeypatch.setattr(D, "_stockanalysis", missing)
     st2 = run.new_state()
     fetch2 = D.fetcher(st2, NOW)
     for _ in range(C.DATA_FAIL_LIMIT + 1):

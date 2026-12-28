@@ -10,7 +10,7 @@ Phase 2 additions:
 Model routing additions:
   * Each production job has a pinned provider/model fallback list in config.AI_JOB_ROUTES.
   * brain["call_log"] records the provider and model used on each call (last CALL_LOG_LIMIT calls).
-  * Repeated bad JSON replies rest a provider in brain["cool"][provider] for a while.
+  * Repeated bad JSON replies rest only that provider+model pair in brain["rests"] for a while.
 """
 import os, json, re, hashlib, datetime as dt, math, time, contextvars
 import requests
@@ -33,7 +33,7 @@ def keys(p):
 
 def new_brain():
     return {"day": None, "used": {}, "cool": {}, "models": {}, "cache": {}, "vcache": {}, "calls_total": 0,
-            "last_provider": None, "features": {}, "bad_json": {}, "call_log": []}
+            "last_provider": None, "features": {}, "bad_json": {}, "rests": {}, "call_log": []}
 
 def _brain(st, now):
     b = st.setdefault("brain", new_brain())
@@ -42,7 +42,7 @@ def _brain(st, now):
     if b.get("day") != now.date().isoformat():
         b["day"] = now.date().isoformat(); b["used"] = {}; b["cache"] = {}; b["vcache"] = {}
     for k, default in (("used", {}), ("cool", {}), ("models", {}), ("cache", {}), ("vcache", {}),
-                       ("features", {}), ("bad_json", {}), ("call_log", [])):
+                       ("features", {}), ("bad_json", {}), ("rests", {}), ("call_log", [])):
         if not isinstance(b.get(k), type(default)): b[k] = default
     return b
 
@@ -66,9 +66,14 @@ def route_for(job=None):
             out.append((p, model)); seen.add((p, model))
     return out
 
-def _provider_resting(b, p, t):
-    cool = b.get("cool")
-    return isinstance(cool, dict) and cool.get(p, 0) > t
+def _model_resting(b, p, model, t):
+    """True when this exact provider/model pair is resting after repeated bad JSON."""
+    rests = b.get("rests")
+    entry = rests.get(f"{p}/{model}") if isinstance(rests, dict) else None
+    if not isinstance(entry, dict):
+        return False
+    until = entry.get("until", 0)
+    return isinstance(until, (int, float)) and not isinstance(until, bool) and until > t
 
 def _gemini_models(b, k):
     if os.environ.get("GEMINI_MODEL"): return [os.environ["GEMINI_MODEL"]]
@@ -122,8 +127,8 @@ def _openai(p, k, b, messages, max_tokens, model=None):
 
 def ask(st, messages, now, max_tokens=400, cache=False, job=None):
     """Returns text from the first pinned provider/model/key that works today, or None.
-    Each job follows its fallback list from config.AI_JOB_ROUTES. A provider resting in
-    brain["cool"] after repeated bad JSON is skipped until the rest ends."""
+    Each job follows its fallback list from config.AI_JOB_ROUTES. A provider/model pair resting
+    in brain["rests"] after repeated bad JSON is skipped until the rest ends."""
     b = _brain(st, now)
     b["last_call"] = None
     ck = hashlib.sha1(json.dumps(messages, sort_keys=True).encode()).hexdigest()[:16]
@@ -133,7 +138,7 @@ def ask(st, messages, now, max_tokens=400, cache=False, job=None):
     t = _ts(now)
     for p, model in route_for(job):
         if b["used"].get(p, 0) >= C.DAILY_CAPS.get(p, 50): continue       # saving today's free quota
-        if _provider_resting(b, p, t): continue                          # resting after repeated bad JSON
+        if _model_resting(b, p, model, t): continue                      # this model is resting after repeated bad JSON
         provider_keys = keys(p)
         if not provider_keys: continue
         for k in provider_keys:
@@ -164,8 +169,9 @@ def status(st):
     b = st.get("brain") or new_brain()
     have = [p for p in ORDER if keys(p)]
     feats = b.get("features") if isinstance(b.get("features"), dict) else {}
+    rests = b.get("rests") if isinstance(b.get("rests"), dict) else {}
     return {"providers": have, "used_today": b.get("used", {}), "last": b.get("last_provider"), "total": b.get("calls_total", 0),
-            "features": feats, "last_call": b.get("last_call")}
+            "features": feats, "last_call": b.get("last_call"), "rests": rests}
 
 # ---------- compact per-feature counters ----------
 def _feature_box(b, feature):
@@ -187,31 +193,43 @@ def _bump(st, now, feature, key, n=1):
     b = _brain(st, now)
     _inc(_feature_box(b, feature), key, n)
 
-def _last_provider(st, feature):
+def _last(st, feature, key):
     b = st.get("brain") if isinstance(st, dict) else None
     feats = b.get("features") if isinstance(b, dict) else None
     fs = feats.get(feature) if isinstance(feats, dict) else None
-    return fs.get("last_provider") if isinstance(fs, dict) else None
+    return fs.get(key) if isinstance(fs, dict) else None
 
-def _note_bad_json(st, now, provider):
-    """Count a bad JSON reply from a provider. Rest the provider after too many in a row."""
-    if provider not in ENV:
+def _last_provider(st, feature):
+    return _last(st, feature, "last_provider")
+
+def _last_model(st, feature):
+    return _last(st, feature, "last_model")
+
+def _note_bad_json(st, now, provider, model, err=None):
+    """Count a bad JSON reply from one provider/model pair. Rest only that pair after too many in a row.
+    brain["rests"]["provider/model"] records when the rest ends, when it started and why."""
+    if provider not in ENV or not model:
         return
     b = _brain(st, now)
+    label = f"{provider}/{model}"
     bad = b["bad_json"]
-    n = bad.get(provider, 0)
+    n = bad.get(label, 0)
     n = (n if isinstance(n, int) and not isinstance(n, bool) else 0) + 1
     if n >= C.AI_BAD_JSON_LIMIT:
-        b["cool"][provider] = _ts(now) + C.AI_BAD_JSON_REST_MINUTES * 60
-        bad[provider] = 0
+        why = f"{n} bad JSON replies in a row"
+        if err:
+            why += f": {str(err)[:140]}"
+        b["rests"][label] = {"until": _ts(now) + C.AI_BAD_JSON_REST_MINUTES * 60,
+                             "since": now.isoformat(timespec="minutes"), "why": why}
+        bad[label] = 0
     else:
-        bad[provider] = n
+        bad[label] = n
 
-def _note_good_json(st, now, provider):
-    """A valid JSON reply clears the provider's bad JSON streak."""
-    if provider not in ENV:
+def _note_good_json(st, now, provider, model):
+    """A valid JSON reply clears that provider/model pair's bad JSON streak."""
+    if provider not in ENV or not model:
         return
-    _brain(st, now)["bad_json"][provider] = 0
+    _brain(st, now)["bad_json"][f"{provider}/{model}"] = 0
 
 def tracked_ask(st, now, feature, ask_fn, messages, max_tokens=400):
     """Call ask_fn once and record compact feature counters plus the model used on this call.
@@ -322,31 +340,32 @@ def _validate_json_text(text, validate):
 def _ask_json(st, ask_fn, now, feature, messages, max_tokens, validate, schema_hint, first_reply=None):
     """Call the model for a JSON job. Validate the reply. If invalid, send at most ONE repair request.
     Returns the validated/normalized value or None. Every call updates feature counters; invalid replies
-    add to parse_failures, the single repair adds to repairs, and repeated bad JSON rests the provider."""
+    add to parse_failures, the single repair adds to repairs, and repeated bad JSON rests that
+    provider/model pair only."""
     text = tracked_ask(st, now, feature, ask_fn, messages, max_tokens)
     if not text:
         return None                      # no AI answered: no parse failure, no repair
-    provider = _last_provider(st, feature)
+    provider, model = _last_provider(st, feature), _last_model(st, feature)
     if first_reply:
         first_reply()
     value, err = _validate_json_text(text, validate)
     if err is None:
-        _note_good_json(st, now, provider)
+        _note_good_json(st, now, provider, model)
         return value
     _bump(st, now, feature, "parse_failures")
     _bump(st, now, feature, "repairs")
-    _note_bad_json(st, now, provider)
+    _note_bad_json(st, now, provider, model, err)
     repair = _repair_messages(messages, text, err, schema_hint)
     text2 = tracked_ask(st, now, feature, ask_fn, repair, max_tokens)
     if not text2:
         return None
-    provider2 = _last_provider(st, feature)
+    provider2, model2 = _last_provider(st, feature), _last_model(st, feature)
     value, err = _validate_json_text(text2, validate)
     if err is None:
-        _note_good_json(st, now, provider2)
+        _note_good_json(st, now, provider2, model2)
         return value
     _bump(st, now, feature, "parse_failures")
-    _note_bad_json(st, now, provider2)
+    _note_bad_json(st, now, provider2, model2, err)
     return None
 
 # ---------- JSON schemas ----------

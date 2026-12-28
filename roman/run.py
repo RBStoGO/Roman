@@ -17,7 +17,7 @@ def new_state():
             "signals": {}, "quant": {}, "ideas": [], "ideas_date": None, "heavy_at": None, "people_extra": {}, "people_date": None,
             "lifetime": {"since": None, "closed": 0, "wins": 0, "pnl": 0.0, "win_sum": 0.0, "loss_sum": 0.0, "by_sym": {}, "exits": {}}, "equity_daily": [], "day_start": {},
             "topic_watch": {}, "topics": [], "topics_date": None, "proposals": [], "proposals_date": None, "proposal_seq": 0,
-            "desk": {"record": {}, "talk": []}, "errors": [], "data_health": {}, "data_guard": {"sources": {}, "symbols": {}, "quotes": {}}, "seen_release": None, "daily": {}, "scorecard": {}, "journal": [], "ai_calls": [], "weekly": {}, "journal_summary": {}, "paused": False, "paused_at": None, "exit_rules": {}, "audit": {}}
+            "desk": {"record": {}, "talk": []}, "errors": [], "data_health": {}, "data_guard": {"sources": {}, "symbols": {}, "quotes": {}, "breaker": {}}, "seen_release": None, "daily": {}, "scorecard": {}, "journal": [], "ai_calls": [], "weekly": {}, "journal_summary": {}, "paused": False, "paused_at": None, "exit_rules": {}, "audit": {}}
 
 def load():
     """A missing file = first ever run (start fresh). A file that exists but can't be read is NEVER replaced
@@ -234,10 +234,14 @@ def step(st, fetch, now, rng, titles_fn=lambda s: [], holdings_fn=lambda e: {}, 
     merge_topic_watch(st)
     raw_fetch, paused_events = fetch, []
     def fetch(sym, period="max"):
-        """Skip paused symbols, count price failures, and keep the quote time for the trade checks."""
+        """Validate tickers, skip paused or known missing symbols, count price failures, and keep quote times."""
+        if not D.valid_symbol(sym): raise D.SymbolProblem(f"invalid ticker symbol: {str(sym)[:20]}")
+        if D.symbol_missing(st, sym, now): raise D.SymbolProblem(f"unknown ticker symbol: {sym} (checked recently)")
         if D.symbol_paused(st, sym, now): raise RuntimeError("paused after repeated price failures")
         try:
             rows = raw_fetch(sym, period)
+        except D.SymbolProblem:
+            raise                                   # bad or missing ticker: no source failure, no error log
         except Exception as e:
             if D.note_symbol_fail(st, sym, now, str(e)): paused_events.append(sym)
             raise
@@ -248,7 +252,7 @@ def step(st, fetch, now, rng, titles_fn=lambda s: [], holdings_fn=lambda e: {}, 
         if period != "max": D.note_quote(st, sym, now)
         return rows
     live, errs = fetch_many(fetch, [s for s in to_fetch(st) if not D.symbol_paused(st, s, now)], "1y")
-    for s, e in list(errs.items())[:5]: err(st, ts, "price data", f"{s}: {e}")
+    for s, e in [(s, e) for s, e in errs.items() if not isinstance(e, D.SymbolProblem)][:5]: err(st, ts, "price data", f"{s}: {e}")
     # Researcher 1 hunts for new stocks once a day (no permission needed)
     try:
         new = X.discover(st, live, fetch, holdings_fn, screener_fn, today)
@@ -320,12 +324,15 @@ def step(st, fetch, now, rng, titles_fn=lambda s: [], holdings_fn=lambda e: {}, 
     stale = [s for s in candidates if (not st["bt"].get(s) or st["bt"][s].get("date") != today or st["bt"][s].get("v") != 2)
              and not D.symbol_paused(st, s, now)]
     fulls, herrs = fetch_many(fetch, stale, "max")
-    for s, e in list(herrs.items())[:5]: err(st, ts, "history", f"{s}: {e}")
+    for s, e in [(s, e) for s, e in herrs.items() if not isinstance(e, D.SymbolProblem)][:5]: err(st, ts, "history", f"{s}: {e}")
     for s, full in fulls.items(): st["bt"][s] = make_bt(full, today, s)
     heavy = st.get("heavy_at") is None or (now - dt.datetime.fromisoformat(st["heavy_at"])).total_seconds() >= 1800
     sig, quant, cands, passed = {}, {}, [], 0
     taken = {s["sym"] for s in st["shadow"]}
-    paused = bool(st.get("paused"))
+    breaker = D.breaker_open(st, now)
+    paused = bool(st.get("paused")) or breaker
+    if breaker:
+        err(st, ts, "price data", f"Trading paused by the data circuit breaker until {D.breaker_until(st, now)}: {D.breaker_reason(st, now)}")
     for sym in candidates:
         bt = st["bt"].get(sym)
         if not bt: continue
@@ -435,7 +442,8 @@ def step(st, fetch, now, rng, titles_fn=lambda s: [], holdings_fn=lambda e: {}, 
             done = True; break
         if not done and not pool: daily_block = "nothing available passes the minimum safety rules"
     todays = [t for t in st["trades"] if t["side"] == "BUY" and to_et(t["t"]).date().isoformat() == et_day]
-    if paused: note = "Buying is paused by you. Open trades still have their stops and targets."
+    if st.get("paused"): note = "Buying is paused by you. Open trades still have their stops and targets."
+    elif breaker: note = f"Trading paused by the data circuit breaker until {D.breaker_until(st, now)}: {D.breaker_reason(st, now)}."
     elif todays: note = f"Bought {todays[-1]['sym']} today. Roman's daily trade is done."
     elif loss_hit: note = "Paused: today's 3% loss limit was hit, so no new buys until tomorrow (New York time)."
     elif et.hour < C.EXPLORE_HOUR_ET: note = f"No buy yet. If nothing better comes up, Roman takes the best available trade at {C.EXPLORE_HOUR_ET % 12 or 12} {'PM' if C.EXPLORE_HOUR_ET >= 12 else 'AM'} New York time."

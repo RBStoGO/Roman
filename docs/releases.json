@@ -74,6 +74,17 @@
     "Show live prices in positions"
    ],
    "declined": []
+  },
+  {
+   "version": "2026-12-28-data-ai",
+   "date": "2026-12-28",
+   "notes": "Safer data and smarter AI rest. Price data now has a third backup source (StockAnalysis), bad or missing tickers are rejected before any web call, and new trades pause for 30 minutes after repeated data failures. AI routes rest only the provider and model pair that sent bad JSON, and the Talk tab shows which pairs are resting, why and when each rest ends.",
+   "done": [
+    "Integrate alternative data provider",
+    "Implement ticker validation layer",
+    "Add automated circuit breaker for data failures"
+   ],
+   "declined": []
   }
  ]
 }

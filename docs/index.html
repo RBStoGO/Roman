@@ -165,7 +165,14 @@ input[type=checkbox]{width:auto;accent-color:#7a5af0}
 .src a{font-size:11px;color:#b9d0ff;text-decoration:none;border:1px solid rgba(110,168,255,.35);border-radius:999px;padding:2px 9px;background:rgba(110,168,255,.08)}
 .chips{display:flex;gap:6px;flex-wrap:wrap;margin:9px 0 2px}
 .chips button{font-size:12px;padding:5px 11px;color:#cfdcf5}
-#brain{font-size:11px;margin-top:8px}
+#brain{font-size:11px;margin-top:8px;line-height:1.45}
+#brain .aiRests{margin-top:5px;display:grid;gap:4px}
+#brain .aiRests>b{color:#ffd7b8;font-weight:650}
+#brain .aiRest{display:flex;flex-wrap:wrap;gap:3px 6px;align-items:baseline;padding:5px 8px;border:1px solid rgba(245,185,74,.28);background:rgba(245,185,74,.07);border-radius:9px}
+#brain .aiRest b{color:var(--text);font-weight:650}
+#brain .aiRest .why{color:#c9d5e6;overflow-wrap:anywhere}
+#brain .aiRest .end{color:#ffd7b8;white-space:nowrap}
+#brain .aiRestClear{margin-top:2px;color:var(--mut)}
 /* ---------- updates / modals ---------- */
 .modal{display:none;position:fixed;inset:0;z-index:80;background:rgba(0,0,0,.62);-webkit-backdrop-filter:blur(5px);backdrop-filter:blur(5px);place-items:center;padding:16px}
 .modal.show{display:grid}
@@ -483,12 +490,48 @@ function renderExits(){const R=(S.exit_rules||{}),pr=R.profiles||{},nm={stock:"S
 function renderMetrics(){const sells=S.trades.filter(t=>t.side==="SELL"),w=sells.filter(t=>t.pnl>0),l=sells.filter(t=>t.pnl<=0),gp=w.reduce((a,t)=>a+t.pnl,0),gl=-l.reduce((a,t)=>a+t.pnl,0),n=sells.length;
   const ex=S.experiment||{},hr=ex.real,sh=ex.shadow,eq=eqOf();const rows=[["Closed trades",n],["Avg win",w.length?money(gp/w.length):"-"],["Avg loss",l.length?money(-gl/l.length):"-"],["Profit factor",gl>0?(gp/gl).toFixed(2):(gp>0?"∞":"-")],["Expectancy / trade",n?money((gp-gl)/n):"-"],["Peak equity",money(S.peak||eq,0)],["Heads (real) win rate",hr?(100*hr.w/hr.n).toFixed(0)+"% of "+hr.n:"-"],["Tails (tracked) win rate",sh?(100*sh.w/sh.n).toFixed(0)+"% of "+sh.n:"-"]];
   $("metrics").innerHTML=rows.map(([a,b])=>`<div><span class="mut">${a}</span><b class="num">${b}</b></div>`).join("")}
+// ---------- AI route health ----------
+function aiRestList(bs, nowMs){
+  const rests=bs&&bs.rests&&typeof bs.rests==="object"&&!Array.isArray(bs.rests)?bs.rests:{};
+  const rows=[];
+  for(const [pair,info] of Object.entries(rests)){
+    if(!info||typeof info!=="object"||!String(pair).trim())continue;
+    const until=Number(info.until);
+    if(!isFinite(until)||until<=nowMs/1000||until*1000>8640000000000000)continue;
+    const text=String(pair),cut=text.indexOf("/");
+    rows.push({provider:cut>0?text.slice(0,cut):text,model:cut>0?text.slice(cut+1):"",
+               why:String(info.why||"reason not recorded"),until});
+  }
+  rows.sort((a,b)=>a.until-b.until||`${a.provider}/${a.model}`.localeCompare(`${b.provider}/${b.model}`));
+  return rows;
+}
+function fmtRestEnds(untilSec, nowMs){
+  const untilMin=Math.floor(untilSec/60),nowMin=Math.floor(nowMs/60000),d=new Date(untilMin*60000),n=new Date(nowMin*60000),z=x=>String(x).padStart(2,"0");
+  const otherDay=d.getUTCFullYear()!==n.getUTCFullYear()||d.getUTCMonth()!==n.getUTCMonth()||d.getUTCDate()!==n.getUTCDate();
+  const day=otherDay?`${d.getUTCFullYear()}-${z(d.getUTCMonth()+1)}-${z(d.getUTCDate())} `:"";
+  const mins=Math.max(1,untilMin-nowMin);
+  const rel=mins<60?`in ${mins} min`:`in ${Math.floor(mins/60)} h ${mins%60} min`;
+  return `ends ${day}${z(d.getUTCHours())}:${z(d.getUTCMinutes())} UTC (${rel})`;
+}
+function renderAiHealth(bs, nowMs){
+  nowMs=nowMs==null?Date.now():nowMs;
+  const rows=aiRestList(bs,nowMs),providers=bs&&Array.isArray(bs.providers)?bs.providers.filter(p=>typeof p==="string"&&p):[];
+  const used=bs&&bs.used_today&&typeof bs.used_today==="object"&&!Array.isArray(bs.used_today)?bs.used_today:{};
+  let out=providers.length?`Roman's AI: ${esc(providers.join(", "))} (calls today: ${esc(Object.entries(used).map(([k,v])=>k+" "+v).join(", ")||"none")})`:"Roman's AI: not connected yet (he runs on rules)";
+  if(rows.length){
+    out+=`<div class="aiRests"><b>Resting now (${rows.length}):</b>`+rows.map(r=>`<div class="aiRest"><span class="badge b-major">RESTING</span> <span><b>${esc(r.provider)}</b>${r.model?" / "+esc(r.model):""}</span> <span class="why">${esc(r.why)}</span> <span class="end">${esc(fmtRestEnds(r.until,nowMs))}</span></div>`).join("")+"</div>";
+  }else if(bs&&bs.rests&&typeof bs.rests==="object"&&!Array.isArray(bs.rests)&&providers.length){
+    out+='<div class="aiRestClear">No AI models resting now.</div>';
+  }
+  return out;
+}
+// ---------- end AI route health ----------
 function renderText(){const ex=S.experiment||{},row=(n,e)=>e?`${n}: ${e.n} trades, ${(100*e.w/e.n).toFixed(0)}% won, avg ${(100*e.sum/e.n).toFixed(2)}%`:`${n}: none finished yet`;
   $("learn").textContent="Weighted coin: heads (take the trade) 60-95% of the time, higher when his own record backs the reasons. Tails = tracked control trade.\n\n"+row("Heads (real)",ex.real)+"\n"+row("Tails (skipped, tracked)",ex.shadow)+"\n\nReason -> win rate\n"+(Object.entries(S.learn||{}).map(([k,d])=>`${k}: ${(100*d.w/d.n).toFixed(0)}% of ${d.n}`).join("\n")||"(collecting examples)");
   const c=S.climate||{};$("climate").textContent=c.note?((c.risk_on?"RISK-ON: ":"RISK-OFF (Roman won't buy): ")+c.note):"waiting for first update";
   const pp=S.people||{track:{},pending:[]},ex2=Object.keys(S.people_extra||{});$("people").textContent=(Object.entries(pp.track).map(([k,d])=>`${k}: ${d.n} signals, ${(100*d.w/d.n).toFixed(0)}% right -> ${d.n>=10&&d.w/d.n>=.55&&d.sum>0?"TRUSTED":"still learning"}`).join("\n")||"No scored signals yet. Roman is collecting examples.")+`\nFollowing now: ${pp.pending.length} signals`+(ex2.length?`\nFound himself: ${ex2.join(", ")}`:"");
   $("log").textContent=(S.lessons?"LESSONS ROMAN WROTE FOR HIMSELF:\n"+S.lessons+"\n\n----\n\n":"")+S.log.slice().reverse().slice(0,25).join("\n\n");
-  const bs=S.brain_status;$("brain").textContent=bs&&bs.providers.length?"Roman's AI: "+bs.providers.join(", ")+" (calls today: "+Object.entries(bs.used_today).map(([k,v])=>k+" "+v).join(", ")+")":"Roman's AI: not connected yet (he runs on rules)"}
+  $("brain").innerHTML=renderAiHealth(S.brain_status)}
 function render(){if(!S)return;if(!sel){sel=Object.keys(S.positions)[0]||watchSyms()[0]||"AAPL";renderTfs()}
   renderKPIs();renderDaily();renderStrip();renderWatch();renderTape();renderQuant();renderPos();renderHeat();renderFilings();renderBench();renderScorecard();renderJournal();renderIdeas();renderProps();renderErrors();renderExits();renderMetrics();try{teamPanel()}catch(e){}try{ofcData()}catch(e){console.error("office",e)}renderText();
   drawEq(eqChart._first===undefined);eqChart._first=1;renderMemory();
@@ -908,7 +951,7 @@ async function decide(p,dec){if(PENDING.has(p.id)||LOCALDEC[p.id])return;const u
   catch(e){toast("Could not reach the helper. Check its address in Settings.")}
   finally{PENDING.delete(p.id);renderProps()}}
 function renderErrors(){const e=(S.errors||[]).slice().reverse();$("errs").textContent=e.length?e.slice(0,40).map(x=>`${x.t.slice(5,16).replace("T"," ")} · ${x.w} · ${x.m}${x.n>1?"  (x"+x.n+")":""}`).join("\n"):"No errors. All good.";
-  const d=S.data_health||{},tot=Object.values(d).reduce((a,b)=>a+b,0);$("dh").textContent=tot?`Price sources used since the last restart: main ${d.yfinance||0}, backup Yahoo ${d.yahoo_direct||0}, backup Stooq ${d.stooq||0}, all failed ${d.failed||0}`:""}
+  const d=S.data_health||{},tot=Object.values(d).reduce((a,b)=>a+b,0);$("dh").textContent=tot?`Price sources used since the last restart: main ${d.yfinance||0}, backup Yahoo ${d.yahoo_direct||0}, backup Stooq ${d.stooq||0}, backup StockAnalysis ${d.stockanalysis||0}, all failed ${d.failed||0}`:""}
 function renderBench(){const b=S.bench,p=v=>(v>=0?"+":"")+(v*100).toFixed(2)+"%",c=v=>v>=0?"up":"dn";$("bench").innerHTML=b?`<span>Roman vs S&amp;P 500 since ${esc(b.since)}</span><span class="pill">Roman <b class="num ${c(b.roman)}">${p(b.roman)}</b></span><span class="pill">S&amp;P 500 (SPY) <b class="num ${c(b.spy)}">${p(b.spy)}</b></span><span class="pill">${b.roman>=b.spy?"Roman is ahead":"S&P is ahead"}</span>`:""}
 function renderScorecard(){const d=S.scorecard||{},roman=d.roman,spy=d.spy,edge=d.edge;const rel=roman!=null&&spy!=null?`S&amp;P 500 ${pct(spy)} · ${edge>=0?"ahead":"behind"} ${Math.abs(edge*100).toFixed(2)} pp`:"waiting for S&P data";const cells=[["Return vs S&amp;P 500",`<b class="num ${cls(roman)}">${pct(roman)}</b>`,rel],["Fall from peak",`<b class="num ${cls(d.from_peak)}">${d.from_peak==null?"-":(d.from_peak*100).toFixed(2)+"%"}</b>`,d.peak?`peak ${money(d.peak,0)}`:null],["Win rate",`<b class="num">${d.win_rate==null?"-":Math.round(d.win_rate*100)+"%"}</b>`,d.closed?`${d.wins} of ${d.closed} closed trade${d.closed===1?"":"s"}`:"no closed trades yet"],["Average win",`<b class="num up">${d.avg_win==null?"-":money(d.avg_win)}</b>`,"per winning trade"],["Average loss",`<b class="num dn">${d.avg_loss==null?"-":money(d.avg_loss)}</b>`,"per losing trade"]];
   $("scorecard").innerHTML=cells.map(([t,v,s])=>`<div><small>${t}</small>${v}${s?`<span class="sub">${s}</span>`:""}</div>`).join("");

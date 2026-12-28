@@ -139,6 +139,7 @@
     "last_provider": null,
     "features": {},
     "bad_json": {},
+    "rests": {},
     "call_log": []
   },
   "lessons": "Keep sample sizes in mind. Tech trades move together. Respect the stop and be honest about losses.",
@@ -199,7 +200,8 @@
   "data_guard": {
     "sources": {},
     "symbols": {},
-    "quotes": {}
+    "quotes": {},
+    "breaker": {}
   },
   "seen_release": null,
   "daily": {},

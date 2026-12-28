@@ -1,5 +1,14 @@
-import datetime as dt, threading, xml.etree.ElementTree as ET
+import datetime as dt, re, threading, xml.etree.ElementTree as ET
 from . import config as C
+
+SYMBOL_RE = re.compile(r"^[A-Z0-9^][A-Z0-9.=^-]{0,11}$")
+
+class SymbolProblem(RuntimeError):
+    """A ticker with a bad format or a known missing symbol. This is not a data-source outage."""
+
+def valid_symbol(sym):
+    """True when sym looks like a real ticker (for example AAPL, BRK-B, BTC-USD, NQ=F or ^VIX)."""
+    return isinstance(sym, str) and bool(SYMBOL_RE.match(sym))
 
 def with_latest(rows, price):
     """Swap the newest bar's close for a fresher price (e.g. overnight). Ignores crazy jumps (bad data)."""
@@ -8,7 +17,7 @@ def with_latest(rows, price):
     if abs(price / c - 1) > 0.25: return rows
     return rows[:-1] + [(price, v)]
 
-STATS = {"yfinance": 0, "yahoo_direct": 0, "stooq": 0, "failed": 0}   # which source answered (shown on the dashboard)
+STATS = {"yfinance": 0, "yahoo_direct": 0, "stooq": 0, "stockanalysis": 0, "failed": 0}   # which source answered (shown on the dashboard)
 _LOCK = threading.Lock()          # guards data_guard while fetch_many uses worker threads
 _LOCAL = threading.local()        # quote time from the source call on this thread
 
@@ -33,7 +42,7 @@ def _guard(st):
     if not isinstance(st, dict): return None
     g = st.setdefault("data_guard", {})
     if not isinstance(g, dict): g = {}; st["data_guard"] = g
-    for k in ("sources", "symbols", "quotes"):
+    for k in ("sources", "symbols", "quotes", "breaker"):
         if not isinstance(g.get(k), dict): g[k] = {}
     return g
 
@@ -87,6 +96,20 @@ def note_symbol_ok(st, sym):
     if g is None: return
     with _LOCK: g["symbols"].pop(sym, None)
 
+def symbol_missing(st, sym, now=None):
+    """True when every price source said this ticker does not exist, checked recently."""
+    g = _guard_read(st); syms = g.get("symbols") if isinstance(g.get("symbols"), dict) else {}
+    e = syms.get(sym) if isinstance(syms, dict) else None
+    if not isinstance(e, dict) or not e.get("missing"): return False
+    last = _parse_ts(e.get("last"))
+    return bool(last and _now(now) < last + dt.timedelta(hours=C.MISSING_SYMBOL_RECHECK_HOURS))
+
+def _note_symbol_missing(g, sym, now, msg=""):
+    """Remember a 404 ticker so the next runs do not call every price source again."""
+    if g is None: return
+    with _LOCK:
+        g["symbols"][sym] = {"missing": True, "last": _iso(now), "msg": str(msg)[:120]}
+
 def note_symbol_fail(st, sym, now, msg=""):
     """Count one failed fetch. Returns True when this failure starts a new pause."""
     g = _guard(st)
@@ -94,6 +117,7 @@ def note_symbol_fail(st, sym, now, msg=""):
     t = _now(now); mark = _iso(t)
     with _LOCK:
         e = g["symbols"].setdefault(sym, {"fails": 0})
+        e.pop("missing", None)
         e["fails"] = int(e.get("fails") or 0) + 1
         e["last"] = mark; e["msg"] = str(msg)[:120]
         if e["fails"] >= C.DATA_FAIL_LIMIT:
@@ -101,6 +125,47 @@ def note_symbol_fail(st, sym, now, msg=""):
             e["paused_until"] = _iso(t + dt.timedelta(minutes=C.DATA_PAUSE_MINUTES))
             return not (prev and prev > t)
         return False
+
+def breaker_open(st, now=None):
+    """True when repeated price fetch failures paused new trades."""
+    g = _guard_read(st); e = g.get("breaker") if isinstance(g.get("breaker"), dict) else None
+    until = _parse_ts(e.get("until")) if isinstance(e, dict) else None
+    return bool(until and _now(now) < until)
+
+def breaker_reason(st, now=None):
+    """Why new trades are paused, or '' when the circuit breaker is closed."""
+    if not breaker_open(st, now): return ""
+    e = _guard_read(st).get("breaker") or {}
+    return str(e.get("why") or "repeated price data failures")
+
+def breaker_until(st, now=None):
+    """When the circuit breaker ends, as UTC text, or '' when it is closed."""
+    if not breaker_open(st, now): return ""
+    e = _guard_read(st).get("breaker") or {}
+    until = _parse_ts(e.get("until"))
+    return until.strftime("%Y-%m-%d %H:%M UTC") if until else ""
+
+def _breaker_success(g, now):
+    if g is None: return
+    with _LOCK:
+        e = g.get("breaker") if isinstance(g.get("breaker"), dict) else {}
+        until = _parse_ts(e.get("until"))
+        if not (until and until > now): g["breaker"] = {}
+
+def _breaker_fail(g, now, sym, msg):
+    """Count one failed price fetch. Opens the breaker after too many in a row."""
+    if g is None: return
+    with _LOCK:
+        e = g.get("breaker") if isinstance(g.get("breaker"), dict) else {}
+        until = _parse_ts(e.get("until"))
+        if until and until > now: return                         # already paused: keep the end time
+        n = int(e.get("fails") or 0) + 1
+        since = e.get("since") if isinstance(e.get("since"), str) else _iso(now)
+        reason = f"{n} price fetches failed in a row ({sym}: {str(msg)[:80]})"
+        e = {"fails": n, "since": since, "last": _iso(now), "why": reason}
+        if n >= C.DATA_BREAKER_FAILURES:
+            e["until"] = _iso(now + dt.timedelta(minutes=C.DATA_BREAKER_PAUSE_MINUTES))
+        g["breaker"] = e
 
 def _source_paused(g, name, now):
     if g is None: return False
@@ -194,14 +259,57 @@ def _stooq(sym, period):
     _LOCAL.as_of = at
     return rows if period == "max" else rows[-260:]
 
+def _stockanalysis(sym, period):
+    """Backup 3: StockAnalysis.com free daily history for US stocks and ETFs (no key needed)."""
+    import requests
+    if sym.startswith("^") or sym.endswith("=F") or "-USD" in sym: return []      # stocks and ETFs only
+    name = sym.replace("-", ".").lower()                  # BRK-B is listed as BRK.B there
+    rng = "5Y" if period == "max" else "1Y"
+    last = None
+    for kind in ("s", "e"):                               # stocks use /s/, ETFs use /e/
+        try:
+            r = requests.get(f"https://stockanalysis.com/api/symbol/{kind}/{name}/history?range={rng}",
+                             headers={"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36"}, timeout=20)
+            r.raise_for_status()
+            body = r.json()
+            data = body.get("data") if isinstance(body, dict) else None
+            if isinstance(data, dict): data = data.get("data")
+            if not isinstance(data, list): raise RuntimeError("bad reply from StockAnalysis")
+            rows, newest = [], None
+            for x in reversed(data):
+                if not isinstance(x, dict): continue
+                try:
+                    close = float(x["c"])
+                    day = dt.date.fromisoformat(str(x.get("t", ""))[:10])
+                    vol = float(x.get("v") or 0)
+                except (KeyError, TypeError, ValueError): continue
+                newest = day if newest is None or day > newest else newest
+                rows.append((close, vol))
+            if rows:
+                # No intraday timestamp from this source. A bar from today is usable now; an older bar is stale.
+                today = _now().date()
+                _LOCAL.as_of = None if newest == today else dt.datetime(newest.year, newest.month, newest.day)
+                return rows if period == "max" else rows[-260:]
+            last = RuntimeError("empty reply from StockAnalysis")
+        except Exception as e:
+            last = e
+            if getattr(getattr(e, "response", None), "status_code", None) != 404: break
+    raise last if last else RuntimeError("no data from StockAnalysis")
+
 def history(sym, period="max", state=None, now=None):
-    """Returns list of (close, volume). Tries yfinance, then Yahoo directly, then Stooq, so one source going down doesn't blind Roman.
-    With state and now it records quote times and pauses a source after repeated failures."""
+    """Returns list of (close, volume). Tries yfinance, Yahoo directly, Stooq and StockAnalysis,
+    so one source going down doesn't blind Roman. Bad or missing tickers are rejected before any call.
+    With state and now it records quote times, pauses failing sources, skips known 404 tickers and
+    pauses new trades after repeated data failures."""
     tnow = _now(now); g = _guard(state)
-    errs = []
-    for name, fn in (("yfinance", _yf), ("yahoo_direct", _yahoo_direct), ("stooq", _stooq)):
+    if not valid_symbol(sym):
+        raise SymbolProblem(f"invalid ticker symbol: {str(sym)[:20]}")
+    if symbol_missing(state, sym, tnow):
+        raise SymbolProblem(f"unknown ticker symbol: {sym} (checked recently)")
+    errs, all_missing = [], True
+    for name, fn in (("yfinance", _yf), ("yahoo_direct", _yahoo_direct), ("stooq", _stooq), ("stockanalysis", _stockanalysis)):
         if _source_paused(g, name, tnow):
-            errs.append(f"{name}: paused")
+            errs.append(f"{name}: paused"); all_missing = False
             continue
         _LOCAL.as_of = None
         try:
@@ -209,14 +317,21 @@ def history(sym, period="max", state=None, now=None):
             if rows and len(rows) >= 5:
                 STATS[name] += 1
                 _source_ok(g, name)
+                _breaker_success(g, tnow)
                 if period != "max":
                     _record_quote(g, sym, name, getattr(_LOCAL, "as_of", None), tnow)
                 return rows
+            all_missing = False                              # empty answer counts as down, not as a missing ticker
         except Exception as e:
             errs.append(f"{name}: {str(e)[:60]}")
             if not _missing_symbol(e):
+                all_missing = False
                 _source_fail(g, name, tnow, str(e))
+    if all_missing:
+        _note_symbol_missing(g, sym, tnow, "; ".join(errs))
+        raise SymbolProblem(f"unknown ticker symbol: {sym} (not found)")
     STATS["failed"] += 1
+    _breaker_fail(g, tnow, sym, "; ".join(errs))
     raise RuntimeError("all data sources failed (" + "; ".join(errs) + ")")
 
 def fetcher(st, now=None):

@@ -1,4 +1,4 @@
-"""Tests for pinned per-job AI routes, per-call model records and resting a provider after bad JSON."""
+"""Tests for pinned per-job AI routes, per-call model records and resting one model after bad JSON."""
 import datetime as dt
 import json
 
@@ -121,64 +121,117 @@ def test_fallback_uses_next_pinned_entry_and_records_actual_model(monkeypatch):
     assert st["brain"]["features"]["verdict"]["models"] == {f"groq/{groq_model}": 1}
 
 
-def test_repeated_bad_json_rests_provider_then_uses_fallback(monkeypatch):
+def test_repeated_bad_json_rests_only_failing_model_and_records_why(monkeypatch):
     keys_env(monkeypatch, gemini="K1", groq="G1")
-    groq_model = next(m for p, m in C.AI_JOB_ROUTES["verdict"] if p == "groq")
-    state = {"healed": False, "gemini_calls": 0}
+    verdict_model = C.AI_JOB_ROUTES["verdict"][0][1]
+    other_model = next(m for p, m in C.AI_JOB_ROUTES["verdict"] if p == "gemini" and m != verdict_model)
+    chat_model = C.AI_JOB_ROUTES["chat"][0][1]
+    state = {"healed": False, "gemini_calls": []}
 
     def h(m, url, kw):
         if m == "GET":
             return FakeResp(200, {"models": []})
-        if "generativelanguage" in url:
-            state["gemini_calls"] += 1
-            text = '{"action":"buy","confidence":0.8,"reason":"ok"}' if state["healed"] else "not json"
-            return gem(text)
-        return oai('{"action":"buy","confidence":0.8,"reason":"ok"}')
+        model = _model_from_url(url)
+        state["gemini_calls"].append(model)
+        if model == verdict_model and not state["healed"]:
+            return gem("not json")
+        return gem('{"action":"buy","confidence":0.8,"reason":"ok"}')
 
     monkeypatch.setattr(LLM, "http", FakeHttp(h))
     st = run.new_state()
     assert LLM.verdict(st, LLM.ask, NOW, "AAA", {"symbol": "AAA"}, [3]) is None
-    assert state["gemini_calls"] == 2                 # first reply and its one repair
-    assert st["brain"]["cool"]["gemini"] == LLM._ts(NOW) + C.AI_BAD_JSON_REST_MINUTES * 60
-    assert st["brain"]["bad_json"]["gemini"] == 0
+    assert state["gemini_calls"] == [verdict_model, verdict_model]    # first reply and its one repair
+    label = f"gemini/{verdict_model}"
+    rest = st["brain"]["rests"][label]
+    assert rest["until"] == LLM._ts(NOW) + C.AI_BAD_JSON_REST_MINUTES * 60
+    assert rest["since"] == NOW.isoformat(timespec="minutes")
+    assert rest["why"].startswith("2 bad JSON replies in a row")
+    assert "not valid JSON" in rest["why"]
+    assert "gemini" not in st["brain"]["cool"]                        # the provider is not rested
+    assert "gemini" not in st["brain"]["rests"]
+    assert st["brain"]["bad_json"][label] == 0
     assert st["brain"]["features"]["verdict"]["parse_failures"] == 2
-    # During the rest, the next call skips Gemini and uses the fallback provider.
-    out = LLM.verdict(st, LLM.ask, NOW + dt.timedelta(minutes=1), "BBB", {"symbol": "BBB"}, [3])
+    assert LLM.status(st)["rests"][label]["why"] == rest["why"]
+    # Another Gemini model still works during the rest: chat keeps using its own pinned model.
+    assert CH.chat_reply(st, LLM.ask, NOW + dt.timedelta(minutes=1), "hello")
+    assert st["brain"]["last_call"] == {"provider": "gemini", "model": chat_model}
+    # The verdict job does not call the resting model again; it uses the next pinned Gemini model.
+    out = LLM.verdict(st, LLM.ask, NOW + dt.timedelta(minutes=2), "BBB", {"symbol": "BBB"}, [3])
     assert out and out["action"] == "buy"
-    assert state["gemini_calls"] == 2
-    assert st["brain"]["last_call"] == {"provider": "groq", "model": groq_model}
-    assert st["brain"]["call_log"][-1]["model"] == groq_model
-    # After the rest ends, Gemini is tried again and a good JSON reply clears its bad streak.
+    assert state["gemini_calls"] == [verdict_model, verdict_model, chat_model, other_model]
+    # After the rest ends, the first model is tried again. A good reply clears only its own streak.
     state["healed"] = True
     later = NOW + dt.timedelta(minutes=C.AI_BAD_JSON_REST_MINUTES + 1)
+    st["brain"]["bad_json"][label] = 1
+    st["brain"]["bad_json"][f"gemini/{other_model}"] = 1
     out = LLM.verdict(st, LLM.ask, later, "CCC", {"symbol": "CCC"}, [3])
     assert out and out["action"] == "buy"
-    assert state["gemini_calls"] == 3
-    assert st["brain"]["last_call"]["provider"] == "gemini"
-    assert st["brain"]["bad_json"]["gemini"] == 0
+    assert state["gemini_calls"][-1] == verdict_model
+    assert st["brain"]["last_call"] == {"provider": "gemini", "model": verdict_model}
+    assert st["brain"]["bad_json"][label] == 0
+    assert st["brain"]["bad_json"][f"gemini/{other_model}"] == 1
 
 
-def test_repair_goes_to_fallback_after_provider_rests(monkeypatch):
+def test_repair_goes_to_next_model_on_same_provider_after_model_rests(monkeypatch):
     keys_env(monkeypatch, gemini="K1", groq="G1")
+    verdict_model = C.AI_JOB_ROUTES["verdict"][0][1]
+    next_model = next(m for p, m in C.AI_JOB_ROUTES["verdict"] if p == "gemini" and m != verdict_model)
+    label = f"gemini/{verdict_model}"
+    seen = []
+
+    def h(m, url, kw):
+        if m == "GET":
+            return FakeResp(200, {"models": []})
+        model = _model_from_url(url)
+        seen.append(model)
+        text = "not json" if model == verdict_model else '{"action":"buy","confidence":0.8,"reason":"ok"}'
+        return gem(text)
+
+    http = FakeHttp(h)
+    monkeypatch.setattr(LLM, "http", http)
+    st = run.new_state()
+    st["brain"]["bad_json"][label] = C.AI_BAD_JSON_LIMIT - 1
+    out = LLM.verdict(st, LLM.ask, NOW, "AAA", {"symbol": "AAA"}, [1])
+    assert out and out["action"] == "buy"
+    assert seen == [verdict_model, next_model]
+    assert st["brain"]["rests"][label]["until"] > LLM._ts(NOW)
+    assert st["brain"]["last_call"] == {"provider": "gemini", "model": next_model}
+    fs = st["brain"]["features"]["verdict"]
+    assert fs["calls"] == 2 and fs["parse_failures"] == 1 and fs["repairs"] == 1
+    assert [(c["provider"], c["model"]) for c in st["brain"]["call_log"]] == [
+        ("gemini", verdict_model), ("gemini", next_model)]
+    assert all("generativelanguage" in url for m, url, _ in http.calls if m == "POST")
+
+
+def test_every_gemini_model_rests_before_fallback_to_another_provider(monkeypatch):
+    keys_env(monkeypatch, gemini="K1", groq="G1")
+    gemini_models = [m for p, m in C.AI_JOB_ROUTES["verdict"] if p == "gemini"]
     groq_model = next(m for p, m in C.AI_JOB_ROUTES["verdict"] if p == "groq")
+    seen = []
 
     def h(m, url, kw):
         if m == "GET":
             return FakeResp(200, {"models": []})
         if "generativelanguage" in url:
+            seen.append(("gemini", _model_from_url(url)))
             return gem("not json")
+        seen.append(("groq", kw["json"]["model"]))
         return oai('{"action":"buy","confidence":0.8,"reason":"ok"}')
 
     monkeypatch.setattr(LLM, "http", FakeHttp(h))
     st = run.new_state()
-    st["brain"]["bad_json"]["gemini"] = C.AI_BAD_JSON_LIMIT - 1
-    out = LLM.verdict(st, LLM.ask, NOW, "AAA", {"symbol": "AAA"}, [1])
+    assert LLM.verdict(st, LLM.ask, NOW, "AAA", {"symbol": "AAA"}, [1]) is None
+    assert list(st["brain"]["rests"]) == [f"gemini/{gemini_models[0]}"]
+    assert st["brain"]["rests"][f"gemini/{gemini_models[0]}"]["why"].startswith("2 bad JSON replies in a row")
+    # The next pinned Gemini model is tried next, not skipped because its provider shares the rest.
+    assert LLM.verdict(st, LLM.ask, NOW + dt.timedelta(minutes=1), "BBB", {"symbol": "BBB"}, [1]) is None
+    assert list(st["brain"]["rests"]) == [f"gemini/{gemini_models[0]}", f"gemini/{gemini_models[1]}"]
+    out = LLM.verdict(st, LLM.ask, NOW + dt.timedelta(minutes=2), "CCC", {"symbol": "CCC"}, [1])
     assert out and out["action"] == "buy"
-    assert st["brain"]["cool"]["gemini"] > LLM._ts(NOW)
     assert st["brain"]["last_call"] == {"provider": "groq", "model": groq_model}
-    fs = st["brain"]["features"]["verdict"]
-    assert fs["calls"] == 2 and fs["parse_failures"] == 1 and fs["repairs"] == 1
-    assert [c["provider"] for c in st["brain"]["call_log"]] == ["gemini", "groq"]
+    assert seen == [("gemini", gemini_models[0]), ("gemini", gemini_models[0]),
+                    ("gemini", gemini_models[1]), ("gemini", gemini_models[1]),
+                    ("groq", groq_model)]
 
 
 def test_call_log_keeps_recent_models_only_and_is_bounded():
