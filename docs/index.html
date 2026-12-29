@@ -263,7 +263,7 @@ html,body{overflow-anchor:none}
     <section data-tab="office" class="card"><h2>Who is doing what</h2><div id="ofcRows"></div></section>
     <section data-tab="office" class="card"><h2>Trading office chat</h2><div class="log" id="teamTalk"></div><h3>File on the desk</h3><div id="ofcCase"></div><h3>What happened lately</h3><div class="log" id="ofcLog"></div></section>
     <!-- Roman -->
-    <section data-tab="roman" class="card full"><h2>Decision journal <span class="subnote mut">buys Roman turned down, and what the stock did 5 days later</span></h2><div class="sc" id="jSummary"></div><div class="log" id="jList" style="max-height:300px;margin-top:10px"></div><div class="jweekly" id="jWeekly"></div></section>
+    <section data-tab="roman" class="card full"><h2>Decision journal <span class="subnote mut">buys Roman turned down, and what the stock did 5 days later</span></h2><div class="sc" id="jSummary"></div><h3>AI results by model <span class="mut" style="font-weight:400;text-transform:none;letter-spacing:0">verdicts scored 5 days later, and closed trades</span></h3><div class="tw"><table id="jModels"></table></div><div class="log" id="jList" style="max-height:300px;margin-top:10px"></div><div class="jweekly" id="jWeekly"></div></section>
     <section data-tab="roman" class="card"><h2>Roman's own ideas <span class="subnote mut">he acts on these himself, no approval</span></h2><div class="feed scroll" id="ideas" style="max-height:300px"></div></section>
     <section data-tab="roman" class="card"><h2>Roman's requests <span class="subnote mut">he asks first before big changes</span></h2><div class="props scroll" id="props" style="max-height:340px"></div></section>
     <section data-tab="roman" class="card full"><h2>Stops and targets <span class="subnote mut">what works for which trade</span></h2><div class="log" id="exitRules"></div><div class="tw" style="margin-top:8px"><table id="exitStats"></table></div></section>
@@ -951,17 +951,30 @@ async function decide(p,dec){if(PENDING.has(p.id)||LOCALDEC[p.id])return;const u
   catch(e){toast("Could not reach the helper. Check its address in Settings.")}
   finally{PENDING.delete(p.id);renderProps()}}
 function renderErrors(){const e=(S.errors||[]).slice().reverse();$("errs").textContent=e.length?e.slice(0,40).map(x=>`${x.t.slice(5,16).replace("T"," ")} · ${x.w} · ${x.m}${x.n>1?"  (x"+x.n+")":""}`).join("\n"):"No errors. All good.";
-  const d=S.data_health||{},tot=Object.values(d).reduce((a,b)=>a+b,0);$("dh").textContent=tot?`Price sources used since the last restart: main ${d.yfinance||0}, backup Yahoo ${d.yahoo_direct||0}, backup Stooq ${d.stooq||0}, backup StockAnalysis ${d.stockanalysis||0}, all failed ${d.failed||0}`:""}
+  const d=S.data_health||{},tot=Object.values(d).reduce((a,b)=>a+b,0);$("dh").textContent=tot?`Price sources used since the last restart: main ${d.yfinance||0}, backup Yahoo ${d.yahoo_direct||0}, backup Stooq ${d.stooq||0}, backup StockAnalysis ${d.stockanalysis||0}, latest quotes ${d.quotes||0}, all failed ${d.failed||0}`:""}
 function renderBench(){const b=S.bench,p=v=>(v>=0?"+":"")+(v*100).toFixed(2)+"%",c=v=>v>=0?"up":"dn";$("bench").innerHTML=b?`<span>Roman vs S&amp;P 500 since ${esc(b.since)}</span><span class="pill">Roman <b class="num ${c(b.roman)}">${p(b.roman)}</b></span><span class="pill">S&amp;P 500 (SPY) <b class="num ${c(b.spy)}">${p(b.spy)}</b></span><span class="pill">${b.roman>=b.spy?"Roman is ahead":"S&P is ahead"}</span>`:""}
 function renderScorecard(){const d=S.scorecard||{},roman=d.roman,spy=d.spy,edge=d.edge;const rel=roman!=null&&spy!=null?`S&amp;P 500 ${pct(spy)} · ${edge>=0?"ahead":"behind"} ${Math.abs(edge*100).toFixed(2)} pp`:"waiting for S&P data";const cells=[["Return vs S&amp;P 500",`<b class="num ${cls(roman)}">${pct(roman)}</b>`,rel],["Fall from peak",`<b class="num ${cls(d.from_peak)}">${d.from_peak==null?"-":(d.from_peak*100).toFixed(2)+"%"}</b>`,d.peak?`peak ${money(d.peak,0)}`:null],["Win rate",`<b class="num">${d.win_rate==null?"-":Math.round(d.win_rate*100)+"%"}</b>`,d.closed?`${d.wins} of ${d.closed} closed trade${d.closed===1?"":"s"}`:"no closed trades yet"],["Average win",`<b class="num up">${d.avg_win==null?"-":money(d.avg_win)}</b>`,"per winning trade"],["Average loss",`<b class="num dn">${d.avg_loss==null?"-":money(d.avg_loss)}</b>`,"per losing trade"]];
   $("scorecard").innerHTML=cells.map(([t,v,s])=>`<div><small>${t}</small>${v}${s?`<span class="sub">${s}</span>`:""}</div>`).join("");
   const bits=[];if(d.days)bits.push(`${d.days} daily snapshot${d.days===1?"":"s"}`);if(d.as_of)bits.push(`latest ${esc(d.as_of)}`);if(d.since&&spy!=null)bits.push(`vs S&P since ${esc(d.since)}`);$("scNote").textContent=bits.join(" · ")}
+// ---------- AI results by model ----------
+function modelTableHtml(rows){
+  const list=Array.isArray(rows)?rows.filter(m=>m&&typeof m==="object"):[];
+  if(!list.length)return '<tr><td colspan="8" class="empty">No AI verdicts or AI-backed trades yet. Once verdicts have 5-day results or AI-backed trades close, this table shows which models give good advice.</td></tr>';
+  const num=v=>typeof v==="number"&&isFinite(v);
+  const pc=v=>num(v)?Math.round(v*100)+"%":"-";
+  return `<tr><th>AI model</th><th>Verdicts</th><th>Right</th><th>Avg 5-day move</th><th>Closed trades</th><th>Win rate</th><th>Avg trade return</th><th>P/L</th></tr>`+
+    list.map(m=>{const p=m.provider?String(m.provider):"",mod=m.model?String(m.model):"";
+      const who=p||mod?`${esc(p||"?")}${mod?" / "+esc(mod):""}`:"No AI / unknown";
+      return `<tr><td><b>${who}</b></td><td class="num">${num(m.n)?m.n:0}</td><td class="num">${pc(m.accuracy)}</td><td class="num ${cls(m.avg_ret)}">${num(m.avg_ret)?pct(m.avg_ret):"-"}</td><td class="num">${num(m.trades)?m.trades:0}</td><td class="num">${pc(m.win_rate)}</td><td class="num ${cls(m.avg_trade_ret)}">${num(m.avg_trade_ret)?pct(m.avg_trade_ret):"-"}</td><td class="num ${cls(m.pnl)}">${num(m.trades)&&m.trades>0&&num(m.pnl)?money(m.pnl):"-"}</td></tr>`}).join("");
+}
+// ---------- end AI results by model ----------
 function renderJournal(){const d=S.journal_summary||{},j=d.journal||{},a=d.ai||{},hi=a.high||{};
   const cells=[["Rejected buys",`<b class="num">${j.total?j.total:"-"}</b>`,j.total?`${j.scored} with results · ${j.pending} waiting`:"none yet"],
     ["Rejected stocks, 5 days later",`<b class="num ${cls(j.avg_ret)}">${j.avg_ret==null?"-":pct(j.avg_ret)}</b>`,j.scored?`${j.rose} rose, ${j.fell} fell`:"no results yet"],
     ["AI was right",`<b class="num">${a.accuracy==null?"-":Math.round(a.accuracy*100)+"%"}</b>`,a.total?`${a.correct} of ${a.total} calls with results`:"no scored AI calls yet"],
     ["AI said it was sure",`<b class="num">${a.avg_confidence==null?"-":Math.round(a.avg_confidence*100)+"%"}</b>`,hi.n?`80%+ sure: right ${hi.correct} of ${hi.n}`:(a.total?"no 80%+ calls scored yet":"waiting for results")]];
   $("jSummary").innerHTML=cells.map(([t,v,s])=>`<div><small>${t}</small>${v}${s?`<span class="sub">${s}</span>`:""}</div>`).join("");
+  $("jModels").innerHTML=modelTableHtml(a.by_model);
   const rows=(Array.isArray(S.journal)?S.journal.filter(e=>e&&typeof e==="object"):[]).slice(-8).reverse();
   $("jList").textContent=rows.length?rows.map(e=>{const day=String(e.t||"").slice(0,10),res=e.done&&typeof e.ret==="number"?`${pct(e.ret)} 5 days later`:"waiting for its 5-day result";return `${day} · ${e.sym} · ${e.why} · ${res}`}).join("\n"):"No rejected buys yet. When Roman turns a stock down, it goes here with the reason and what the stock did next.";
   const wk=S.weekly&&typeof S.weekly==="object"?S.weekly:null;

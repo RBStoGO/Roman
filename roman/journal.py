@@ -103,11 +103,14 @@ def record_reject(st, sym, price, reason, now=None, kind="other"):
     return entry
 
 
-def record_ai(st, sym, price, action, confidence, reason="", now=None):
-    """Keep one AI verdict per stock per New York day (the AI's answer is cached for the day anyway)."""
+def record_ai(st, sym, price, action, confidence, reason="", now=None, provider=None, model=None):
+    """Keep one AI verdict per stock per New York day (the AI's answer is cached for the day anyway).
+    provider/model = the AI provider and model that gave this verdict."""
     if not isinstance(sym, str) or not sym or not _num(price) or price <= 0 or action not in ("buy", "skip"):
         return None
     conf = min(1.0, max(0.0, float(confidence))) if _num(confidence) else 0.5
+    provider = provider.strip()[:40] if isinstance(provider, str) and provider.strip() else None
+    model = model.strip()[:120] if isinstance(model, str) and model.strip() else None
     now_u = _utc(now)
     calls = st.get("ai_calls")
     if not isinstance(calls, list):
@@ -116,9 +119,14 @@ def record_ai(st, sym, price, action, confidence, reason="", now=None):
     day = now_u.astimezone(NY).date().isoformat()
     for c in calls:
         if isinstance(c, dict) and c.get("sym") == sym and _entry_day(c.get("t")) == day:
+            if provider and not c.get("provider"):
+                c["provider"] = provider
+            if model and not c.get("model"):
+                c["model"] = model
             return c
     rec = {"t": _stamp(now_u), "sym": sym, "px": round(float(price), 4), "act": action, "conf": round(conf, 3),
-           "why": str(reason or "")[:180], "due": _due(now_u), "done": False, "ret": None, "ok": None}
+           "why": str(reason or "")[:180], "provider": provider, "model": model,
+           "due": _due(now_u), "done": False, "ret": None, "ok": None}
     calls.append(rec)
     del calls[:-MAX_AI]
     return rec
@@ -176,14 +184,66 @@ def summary(st):
             "rose": rose, "fell": len(scored) - rose, "avg_ret": _r(avg), "by_kind": kinds}
 
 
+def _ai_source(rec):
+    p = rec.get("provider") if isinstance(rec, dict) else None
+    m = rec.get("model") if isinstance(rec, dict) else None
+    p = p.strip()[:40] if isinstance(p, str) and p.strip() else None
+    m = m.strip()[:120] if isinstance(m, str) and m.strip() else None
+    return p, m
+
+
 def ai_summary(st):
-    """Score the AI's calls against what the stock did 5 days later: right/wrong, confidence, and gaps by confidence band."""
+    """Score the AI's calls against what the stock did 5 days later: right/wrong, confidence, and gaps by confidence band.
+    by_model groups scored verdicts and closed trades by the AI provider/model: accuracy, average 5-day move,
+    win rate, average trade return and P/L. Old records with no saved provider/model go in an unknown group."""
     raw = st.get("ai_calls")
     calls = [c for c in raw if isinstance(c, dict) and c.get("done") is True
              and isinstance(c.get("ok"), bool) and _num(c.get("conf"))] if isinstance(raw, list) else []
     out = {"total": len(calls), "correct": 0, "accuracy": None, "avg_confidence": None, "gap": None,
            "buy": {"n": 0, "correct": 0, "avg_ret": None}, "skip": {"n": 0, "correct": 0, "avg_ret": None},
-           "high": {"n": 0, "correct": 0, "accuracy": None}, "bands": []}
+           "high": {"n": 0, "correct": 0, "accuracy": None}, "bands": [], "by_model": []}
+    groups = {}
+
+    def group(p, m):
+        key = (p, m)
+        g = groups.get(key)
+        if g is None:
+            g = {"provider": p, "model": m, "label": f"{p}/{m}" if p and m else (p or m or "unknown"),
+                 "n": 0, "correct": 0, "_ret_sum": 0.0, "_ret_n": 0,
+                 "trades": 0, "wins": 0, "pnl": 0.0, "_trade_ret_sum": 0.0, "_trade_ret_n": 0}
+            groups[key] = g
+        return g
+
+    for c in calls:
+        g = group(*_ai_source(c))
+        g["n"] += 1
+        g["correct"] += int(c["ok"])
+        if _num(c.get("ret")):
+            g["_ret_sum"] += c["ret"]
+            g["_ret_n"] += 1
+    trades = st.get("trades") if isinstance(st.get("trades"), list) else []
+    for t in trades:
+        if not isinstance(t, dict) or t.get("side") != "SELL" or not _num(t.get("pnl")):
+            continue
+        g = group(*_ai_source(t))
+        g["trades"] += 1
+        g["wins"] += int(t["pnl"] > 0)
+        g["pnl"] += t["pnl"]
+        if _num(t.get("ret")):
+            g["_trade_ret_sum"] += t["ret"]
+            g["_trade_ret_n"] += 1
+    rows = []
+    for g in groups.values():
+        g["accuracy"] = _r(g["correct"] / g["n"]) if g["n"] else None
+        g["avg_ret"] = _r(g["_ret_sum"] / g["_ret_n"]) if g["_ret_n"] else None
+        g["win_rate"] = _r(g["wins"] / g["trades"]) if g["trades"] else None
+        g["avg_trade_ret"] = _r(g["_trade_ret_sum"] / g["_trade_ret_n"]) if g["_trade_ret_n"] else None
+        g["pnl"] = round(g["pnl"], 2)
+        for k in ("_ret_sum", "_ret_n", "_trade_ret_sum", "_trade_ret_n"):
+            del g[k]
+        rows.append(g)
+    rows.sort(key=lambda g: (-g["n"], -g["trades"], -(g["accuracy"] if g["accuracy"] is not None else -1), g["label"]))
+    out["by_model"] = rows
     if not calls:
         return out
     correct = sum(1 for c in calls if c["ok"])

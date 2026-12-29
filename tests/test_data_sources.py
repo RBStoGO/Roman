@@ -30,7 +30,7 @@ def _boom(*a):
 
 
 def _stats(monkeypatch):
-    monkeypatch.setattr(D, "STATS", {"yfinance": 0, "yahoo_direct": 0, "stooq": 0, "stockanalysis": 0, "failed": 0})
+    monkeypatch.setattr(D, "STATS", {"yfinance": 0, "yahoo_direct": 0, "stooq": 0, "stockanalysis": 0, "quotes": 0, "failed": 0})
 
 
 def _sa_rows(n=8):
@@ -177,7 +177,7 @@ def test_circuit_breaker_trips_after_repeated_failures_and_recovers(monkeypatch)
         with pytest.raises(RuntimeError):
             D.fetcher(st, NOW)(sym, "1y")
         assert D.breaker_open(st, NOW) == (i == 2)
-    assert D.breaker_until(st, NOW) == "2026-12-16 15:30 UTC"
+    assert D.breaker_until(st, NOW) == "2026-12-16 16:00 UTC"   # sources rest for 60 min, so the breaker does too
     assert "3 price fetches failed in a row" in D.breaker_reason(st, NOW)
     until = st["data_guard"]["breaker"]["until"]
     with pytest.raises(RuntimeError):
@@ -240,8 +240,108 @@ def test_step_pauses_new_buys_when_breaker_is_open(monkeypatch):
         assert not any(t["side"] == "BUY" for t in out["trades"])
         assert "circuit breaker" in out["daily"]["note"]
         assert any(e["w"] == "price data" and "circuit breaker" in e["m"] for e in out["errors"])
-        after = NOW + dt.timedelta(minutes=C.DATA_BREAKER_PAUSE_MINUTES + 2)
+        after = NOW + dt.timedelta(minutes=C.DATA_PAUSE_MINUTES + 2)
         out2 = run.step(out, _fake_fetch(), after, random.Random(3))
         assert any(t["side"] == "BUY" for t in out2["trades"])
+    finally:
+        C.LIVE_FLIP = True
+
+
+def test_breaker_trip_and_clear_send_one_alert_each_with_reason_and_end_time(monkeypatch):
+    _stats(monkeypatch)
+    C.LIVE_FLIP = False
+    try:
+        monkeypatch.setattr(C, "DATA_BREAKER_FAILURES", 2)
+        for name in ("_yf", "_yahoo_direct", "_stooq", "_stockanalysis"):
+            monkeypatch.setattr(D, name, _boom)
+        sent = []
+        monkeypatch.setattr(run, "notify", lambda m, important=False: sent.append((m, important)) or True)
+        st = run.new_state()
+        st["weekly"] = {"week": run.J.week_key(NOW)}              # keep the weekly report out of this alert test
+        out = run.step(st, D.fetcher(st, NOW), NOW, random.Random(3))
+        assert D.breaker_open(out, NOW)
+        assert len(sent) == 1 and sent[0][1] is True
+        trip = sent[0][0]
+        assert "Trading paused by the data circuit breaker until 2026-12-16 16:00 UTC" in trip
+        assert "2 price fetches failed in a row" in trip
+        assert "yfinance: down" in trip and "stockanalysis: down" in trip
+        assert out["data_guard"]["breaker_alert"]["open"] is True
+
+        # While the same pause is active, no second alert goes out.
+        t2 = NOW + dt.timedelta(minutes=5)
+        out = run.step(out, D.fetcher(out, t2), t2, random.Random(4))
+        assert len(sent) == 1
+
+        # After the pause, good data clears the breaker and sends one clear alert.
+        for name in ("_yf", "_yahoo_direct", "_stooq", "_stockanalysis"):
+            monkeypatch.setattr(D, name, lambda s, p: GOOD)
+        after = NOW + dt.timedelta(minutes=C.DATA_PAUSE_MINUTES + 2)   # sources finish their longer rest too
+        out = run.step(out, D.fetcher(out, after), after, random.Random(5))
+        assert not D.breaker_open(out, after) and out["data_guard"]["breaker"] == {}
+        assert len(sent) == 2 and sent[1][1] is True
+        clear = sent[1][0]
+        assert "Data circuit breaker cleared" in clear and "Trading can resume now" in clear
+        assert "2026-12-16 16:00 UTC" in clear and "2 price fetches failed in a row" in clear
+        assert out["data_guard"]["breaker_alert"]["open"] is False
+
+        # Later heartbeats do not send the clear alert again.
+        t3 = after + dt.timedelta(minutes=5)
+        out = run.step(out, D.fetcher(out, t3), t3, random.Random(6))
+        assert len(sent) == 2
+    finally:
+        C.LIVE_FLIP = True
+
+
+def test_breaker_trip_alert_retries_after_a_failed_send(monkeypatch):
+    _stats(monkeypatch)
+    C.LIVE_FLIP = False
+    try:
+        monkeypatch.setattr(C, "DATA_BREAKER_FAILURES", 2)
+        for name in ("_yf", "_yahoo_direct", "_stooq", "_stockanalysis"):
+            monkeypatch.setattr(D, name, _boom)
+        st = run.new_state()
+        st["weekly"] = {"week": run.J.week_key(NOW)}
+        for sym in ("AAPL", "MSFT"):
+            with pytest.raises(RuntimeError):
+                D.fetcher(st, NOW)(sym, "1y")
+        calls = []
+        result = [False]
+        monkeypatch.setattr(run, "notify", lambda m, important=False: calls.append((m, important)) or result[0])
+        out = run.step(st, _fake_fetch(), NOW + dt.timedelta(minutes=1), random.Random(3))
+        assert len(calls) == 1 and out["data_guard"]["breaker_alert"] == {}
+        result[0] = True
+        out = run.step(out, _fake_fetch(), NOW + dt.timedelta(minutes=2), random.Random(4))
+        assert len(calls) == 2 and out["data_guard"]["breaker_alert"]["open"] is True
+        out = run.step(out, _fake_fetch(), NOW + dt.timedelta(minutes=3), random.Random(5))
+        assert len(calls) == 2                              # delivered once: no repeat while still open
+    finally:
+        C.LIVE_FLIP = True
+
+
+def test_breaker_retrip_in_the_same_outage_keeps_one_trip_alert(monkeypatch):
+    _stats(monkeypatch)
+    C.LIVE_FLIP = False
+    try:
+        monkeypatch.setattr(C, "DATA_BREAKER_FAILURES", 2)
+        for name in ("_yf", "_yahoo_direct", "_stooq", "_stockanalysis"):
+            monkeypatch.setattr(D, name, _boom)
+        sent = []
+        monkeypatch.setattr(run, "notify", lambda m, important=False: sent.append(m) or True)
+        st = run.new_state()
+        st["weekly"] = {"week": run.J.week_key(NOW)}
+        out = run.step(st, D.fetcher(st, NOW), NOW, random.Random(3))
+        assert len(sent) == 1
+        assert out["data_guard"]["breaker_alert"]["until"] == "2026-12-16 16:00 UTC"
+
+        # Data is still down when the sources and breaker resume at 16:00. The breaker trips again,
+        # but it is the same outage, so the owner gets no second trip alert.
+        t2 = NOW + dt.timedelta(minutes=C.DATA_PAUSE_MINUTES + 2)
+        out = run.step(out, D.fetcher(out, t2), t2, random.Random(4))
+        assert D.breaker_open(out, t2)
+        assert D.breaker_until(out, t2) == "2026-12-16 17:02 UTC"
+        assert len(sent) == 1
+        assert out["data_guard"]["breaker_alert"]["open"] is True
+        assert out["data_guard"]["breaker_alert"]["until"] == "2026-12-16 17:02 UTC"
+        assert out["data_guard"]["breaker_alert"]["at"] == "2026-12-16T15:00"
     finally:
         C.LIVE_FLIP = True

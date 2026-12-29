@@ -725,7 +725,7 @@ def _use(monkeypatch, **fns):
     base = {"_yf": _boom, "_yahoo_direct": _boom, "_stooq": _boom, "_stockanalysis": _boom}
     base.update(fns)
     for k, v in base.items(): monkeypatch.setattr(DATA, k, v)
-    DATA.STATS.update({"yfinance": 0, "yahoo_direct": 0, "stooq": 0, "stockanalysis": 0, "failed": 0})
+    DATA.STATS.update({"yfinance": 0, "yahoo_direct": 0, "stooq": 0, "stockanalysis": 0, "quotes": 0, "failed": 0})
 GOOD = [(float(i + 1), 10.0) for i in range(30)]
 def _boom(*a): raise RuntimeError("down")
 

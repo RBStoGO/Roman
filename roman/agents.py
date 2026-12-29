@@ -115,12 +115,17 @@ def boss_brief(sym, reports, learned):
     return {"size_mult": size_mult, "text": f"[Boss: confidence {learned:.0%}] " + text}
 
 # ---- Trader: the only one who touches the (paper) account
-def trader_buy(state, sym, price, spend, now, feats=None, plan=None):
-    """plan = the stop loss / take profit levels from exits.plan(); they are saved with the position and the BUY record."""
+def trader_buy(state, sym, price, spend, now, feats=None, plan=None, provider=None, model=None):
+    """plan = the stop loss / take profit levels from exits.plan(); they are saved with the position and the BUY record.
+    provider/model = the AI that recommended the buy (None when rules alone made the decision)."""
+    provider = provider.strip()[:40] if isinstance(provider, str) and provider.strip() else None
+    model = model.strip()[:120] if isinstance(model, str) and model.strip() else None
     qty = spend / (price * (1 + C.FEE))
     state["cash"] -= qty * price * (1 + C.FEE)
-    pos = {"qty": qty, "entry": price, "last": price, "opened": now, "days": 0, "feats": feats or []}
-    rec = {"t": now, "sym": sym, "side": "BUY", "price": price, "qty": qty}
+    pos = {"qty": qty, "entry": price, "last": price, "opened": now, "days": 0, "feats": feats or [],
+           "provider": provider, "model": model}
+    rec = {"t": now, "sym": sym, "side": "BUY", "price": price, "qty": qty,
+           "provider": provider, "model": model}
     if plan:
         pos.update(plan)
         rec.update({"sl": round(plan["sl"], 6), "tp": round(plan["tp"], 6), "style": plan["style"]})
@@ -131,6 +136,11 @@ def trader_sell(state, sym, price, now, why):
     p = state["positions"].pop(sym)
     proceeds = p["qty"] * price * (1 - C.FEE)
     state["cash"] += proceeds
-    pnl = proceeds - p["qty"] * p["entry"] * (1 + C.FEE)
-    state["trades"].append({"t": now, "sym": sym, "side": "SELL", "price": price, "qty": p["qty"], "pnl": pnl, "why": why})
+    cost = p["qty"] * p["entry"] * (1 + C.FEE)
+    pnl = proceeds - cost
+    rec = {"t": now, "sym": sym, "side": "SELL", "price": price, "qty": p["qty"], "pnl": pnl, "why": why,
+           "provider": p.get("provider"), "model": p.get("model")}
+    if cost > 0:
+        rec["ret"] = round(pnl / cost, 4)
+    state["trades"].append(rec)
     return pnl

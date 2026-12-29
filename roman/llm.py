@@ -32,7 +32,7 @@ def keys(p):
     return [k.strip() for k in os.environ.get(ENV[p], "").split(",") if k.strip()]   # several keys per provider allowed
 
 def new_brain():
-    return {"day": None, "used": {}, "cool": {}, "models": {}, "cache": {}, "vcache": {}, "calls_total": 0,
+    return {"day": None, "used": {}, "cool": {}, "models": {}, "cache": {}, "vcache": {}, "vcache_meta": {}, "calls_total": 0,
             "last_provider": None, "features": {}, "bad_json": {}, "rests": {}, "call_log": []}
 
 def _brain(st, now):
@@ -40,8 +40,8 @@ def _brain(st, now):
     if not isinstance(b, dict):
         b = new_brain(); st["brain"] = b
     if b.get("day") != now.date().isoformat():
-        b["day"] = now.date().isoformat(); b["used"] = {}; b["cache"] = {}; b["vcache"] = {}
-    for k, default in (("used", {}), ("cool", {}), ("models", {}), ("cache", {}), ("vcache", {}),
+        b["day"] = now.date().isoformat(); b["used"] = {}; b["cache"] = {}; b["vcache"] = {}; b["vcache_meta"] = {}
+    for k, default in (("used", {}), ("cool", {}), ("models", {}), ("cache", {}), ("vcache", {}), ("vcache_meta", {}),
                        ("features", {}), ("bad_json", {}), ("rests", {}), ("call_log", [])):
         if not isinstance(b.get(k), type(default)): b[k] = default
     return b
@@ -438,7 +438,8 @@ VERDICT_SYS = ("You are the Boss of a paper-trading bot team. Decide if this spe
 
 def verdict(st, ask_fn, now, sym, packet, budget):
     """AI second opinion. Can veto or just agree; never forces a trade. `budget` is a one-item list of calls left this run.
-    One invalid reply is repaired once; the repair is part of the same verdict decision."""
+    One invalid reply is repaired once; the repair is part of the same verdict decision.
+    The provider and model that gave the verdict are kept in brain[\"vcache_meta\"][sym]."""
     b = _brain(st, now)
     if sym in b["vcache"]: return b["vcache"][sym]
     if budget[0] <= 0 or b["used"].get("verdict", 0) >= C.MAX_VERDICTS_PER_DAY: return None
@@ -452,7 +453,20 @@ def verdict(st, ask_fn, now, sym, packet, budget):
     out = _ask_json(st, ask_fn, now, "verdict", messages, 200, _validate_verdict, VERDICT_SCHEMA, first_reply=first_reply)
     if out:
         b["vcache"][sym] = out
+        b["vcache_meta"][sym] = {"provider": _last_provider(st, "verdict"), "model": _last_model(st, "verdict")}
     return out
+
+def verdict_source(st, sym):
+    """Provider and model that gave today's saved verdict for sym (None for saves from before this was recorded)."""
+    b = st.get("brain") if isinstance(st, dict) else None
+    vc = b.get("vcache") if isinstance(b, dict) else None
+    meta = b.get("vcache_meta") if isinstance(b, dict) else None
+    if isinstance(vc, dict) and sym in vc and isinstance(meta, dict) and isinstance(meta.get(sym), dict):
+        m = meta[sym]
+        p = m.get("provider") if isinstance(m.get("provider"), str) and m.get("provider") else None
+        mod = m.get("model") if isinstance(m.get("model"), str) and m.get("model") else None
+        return {"provider": p, "model": mod}
+    return {"provider": None, "model": None}
 
 def lessons(st, ask_fn, now):
     """Once a day Roman reflects on what the coin flips taught him. Shown on the dashboard and fed back into every verdict."""

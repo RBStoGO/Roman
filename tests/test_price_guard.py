@@ -19,7 +19,7 @@ def fake_fetch(kind="up"):
     return f
 
 def _reset_stats(monkeypatch):
-    monkeypatch.setattr(D, "STATS", {"yfinance": 0, "yahoo_direct": 0, "stooq": 0, "stockanalysis": 0, "failed": 0})
+    monkeypatch.setattr(D, "STATS", {"yfinance": 0, "yahoo_direct": 0, "stooq": 0, "stockanalysis": 0, "quotes": 0, "failed": 0})
 
 def _boom(*a): raise RuntimeError("down")
 GP = [(float(i + 1), 10.0) for i in range(30)]

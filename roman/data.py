@@ -17,7 +17,7 @@ def with_latest(rows, price):
     if abs(price / c - 1) > 0.25: return rows
     return rows[:-1] + [(price, v)]
 
-STATS = {"yfinance": 0, "yahoo_direct": 0, "stooq": 0, "stockanalysis": 0, "failed": 0}   # which source answered (shown on the dashboard)
+STATS = {"yfinance": 0, "yahoo_direct": 0, "stooq": 0, "stockanalysis": 0, "quotes": 0, "failed": 0}   # which source answered (shown on the dashboard)
 _LOCK = threading.Lock()          # guards data_guard while fetch_many uses worker threads
 _LOCAL = threading.local()        # quote time from the source call on this thread
 
@@ -164,7 +164,11 @@ def _breaker_fail(g, now, sym, msg):
         reason = f"{n} price fetches failed in a row ({sym}: {str(msg)[:80]})"
         e = {"fails": n, "since": since, "last": _iso(now), "why": reason}
         if n >= C.DATA_BREAKER_FAILURES:
-            e["until"] = _iso(now + dt.timedelta(minutes=C.DATA_BREAKER_PAUSE_MINUTES))
+            end = now + dt.timedelta(minutes=max(C.DATA_BREAKER_PAUSE_MINUTES, C.DATA_PAUSE_MINUTES))
+            for src in (g.get("sources") or {}).values():       # never resume trading before the paused sources do
+                rest = _parse_ts(src.get("paused_until")) if isinstance(src, dict) else None
+                if rest and rest > end: end = rest
+            e["until"] = _iso(end)
         g["breaker"] = e
 
 def _source_paused(g, name, now):
@@ -184,7 +188,11 @@ def _source_fail(g, name, now, msg=""):
         e["fails"] = int(e.get("fails") or 0) + 1
         e["last"] = _iso(now); e["msg"] = str(msg)[:120]
         if e["fails"] >= C.DATA_FAIL_LIMIT:
-            e["paused_until"] = _iso(now + dt.timedelta(minutes=C.DATA_PAUSE_MINUTES))
+            rest = now + dt.timedelta(minutes=C.DATA_PAUSE_MINUTES)
+            e["paused_until"] = _iso(rest)
+            b = g.get("breaker") if isinstance(g.get("breaker"), dict) else None
+            buntil = _parse_ts(b.get("until")) if isinstance(b, dict) else None
+            if buntil and buntil > now and rest > buntil: b["until"] = _iso(rest)   # keep the breaker open while the source rests
 
 def _missing_symbol(e):
     """A bad or delisted symbol is not a data-source outage."""
@@ -240,6 +248,94 @@ def _yahoo_direct(sym, period):
         except Exception as e:
             last = e
     raise last
+
+def _yahoo_quote(sym):
+    """Latest price only: one small Yahoo chart call with today's 5-minute bars (all asset kinds)."""
+    import requests
+    from urllib.parse import quote
+    last = None
+    for host in ("query1", "query2"):
+        try:
+            r = requests.get(f"https://{host}.finance.yahoo.com/v8/finance/chart/{quote(sym)}?range=1d&interval=5m&includePrePost=true",
+                             headers={"User-Agent": "Mozilla/5.0"}, timeout=15)
+            r.raise_for_status()
+            res = r.json()["chart"]["result"][0]
+            meta = res.get("meta") or {}
+            q = (res.get("indicators", {}).get("quote") or [{}])[0]
+            closes = [c for c in (q.get("close") or []) if isinstance(c, (int, float)) and c > 0]
+            pairs = [(t, c) for t, c in zip(res.get("timestamp") or [], q.get("close") or [])
+                     if isinstance(t, (int, float)) and isinstance(c, (int, float)) and c > 0]
+            last_ts, last_close = max(pairs, key=lambda x: x[0]) if pairs else (None, closes[-1] if closes else None)
+            price = meta.get("regularMarketPrice")
+            if not isinstance(price, (int, float)) or price <= 0:
+                price = meta.get("postMarketPrice")
+            stamp = meta.get("regularMarketTime") or meta.get("postMarketTime")
+            if last_close and (not isinstance(stamp, (int, float)) or (last_ts or 0) > stamp):
+                price, stamp = last_close, last_ts                # newer pre/post-market 5-minute bar
+            if not isinstance(price, (int, float)) or price <= 0:
+                price = last_close
+            if not isinstance(stamp, (int, float)):
+                stamp = last_ts
+            if not isinstance(price, (int, float)) or price <= 0:
+                raise RuntimeError("no latest price in Yahoo reply")
+            try:
+                _LOCAL.as_of = dt.datetime.fromtimestamp(float(stamp), dt.timezone.utc).replace(tzinfo=None) if stamp else None
+            except (TypeError, ValueError, OSError, OverflowError):
+                _LOCAL.as_of = None
+            vol = meta.get("regularMarketVolume")
+            vol = float(vol) if isinstance(vol, (int, float)) and not isinstance(vol, bool) else 0.0
+            return (float(price), vol)
+        except Exception as e:
+            last = e
+    raise last
+
+def _yf_latest(sym):
+    """Fallback latest price: yfinance for one day only (not a full history download)."""
+    import yfinance as yf
+    df = yf.Ticker(sym).history(period="1d", interval="5m", prepost=True).dropna(subset=["Close"])
+    if df.empty: raise RuntimeError("no latest price from yfinance")
+    _LOCAL.as_of = _bar_time(df.index[-1])
+    try:
+        vol = df["Volume"].iloc[-1]
+        vol = float(vol) if vol == vol else 0.0
+    except (TypeError, ValueError):
+        vol = 0.0
+    return (float(df["Close"].iloc[-1]), vol)
+
+def latest(sym, state=None, now=None):
+    """Fetch only the latest price for one ticker. Returns [(close, volume)].
+    Uses the fast Yahoo chart call first, then one-day yfinance as a backup. Records quote time and source health."""
+    tnow = _now(now); g = _guard(state)
+    if not valid_symbol(sym):
+        raise SymbolProblem(f"invalid ticker symbol: {str(sym)[:20]}")
+    if symbol_missing(state, sym, tnow):
+        raise SymbolProblem(f"unknown ticker symbol: {sym} (checked recently)")
+    errs, all_missing = [], True
+    for name, fn in (("yahoo_direct", _yahoo_quote), ("yfinance", _yf_latest)):
+        if _source_paused(g, name, tnow):
+            errs.append(f"{name}: paused"); all_missing = False
+            continue
+        _LOCAL.as_of = None
+        try:
+            row = fn(sym)
+            if row and row[0] > 0:
+                STATS["quotes"] = STATS.get("quotes", 0) + 1
+                _source_ok(g, name)
+                _breaker_success(g, tnow)
+                _record_quote(g, sym, name, getattr(_LOCAL, "as_of", None), tnow)
+                return [(float(row[0]), float(row[1] or 0))]
+            all_missing = False
+        except Exception as e:
+            errs.append(f"{name}: {str(e)[:60]}")
+            if not _missing_symbol(e):
+                all_missing = False
+                _source_fail(g, name, tnow, str(e))
+    if all_missing:
+        _note_symbol_missing(g, sym, tnow, "; ".join(errs))
+        raise SymbolProblem(f"unknown ticker symbol: {sym} (not found)")
+    STATS["failed"] = STATS.get("failed", 0) + 1
+    _breaker_fail(g, tnow, sym, "; ".join(errs))
+    raise RuntimeError("latest price failed (" + "; ".join(errs) + ")")
 
 def _stooq(sym, period):
     """Backup 2: Stooq's free daily price files (US stocks and ETFs only)."""
@@ -300,7 +396,9 @@ def history(sym, period="max", state=None, now=None):
     """Returns list of (close, volume). Tries yfinance, Yahoo directly, Stooq and StockAnalysis,
     so one source going down doesn't blind Roman. Bad or missing tickers are rejected before any call.
     With state and now it records quote times, pauses failing sources, skips known 404 tickers and
-    pauses new trades after repeated data failures."""
+    pauses new trades after repeated data failures. period="quote" fetches only the latest price."""
+    if period == "quote":
+        return latest(sym, state=state, now=now)
     tnow = _now(now); g = _guard(state)
     if not valid_symbol(sym):
         raise SymbolProblem(f"invalid ticker symbol: {str(sym)[:20]}")
@@ -335,7 +433,8 @@ def history(sym, period="max", state=None, now=None):
     raise RuntimeError("all data sources failed (" + "; ".join(errs) + ")")
 
 def fetcher(st, now=None):
-    """Bind fetch(sym, period) to a state so quote times and source pauses are saved with it."""
+    """Bind fetch(sym, period) to a state so quote times and source pauses are saved with it.
+    period="quote" fetches only the latest price; other periods fetch daily history."""
     fixed = _now(now) if now is not None else None
     def fetch(sym, period="max"):
         return history(sym, period, state=st, now=fixed)

@@ -85,6 +85,27 @@
     "Add automated circuit breaker for data failures"
    ],
    "declined": []
+  },
+  {
+   "version": "2026-12-28-price-cache",
+   "date": "2026-12-28",
+   "notes": "Roman now saves each ticker's daily price history once per day (140 recent daily bars) and only fetches the latest price on later heartbeats. This cuts price API calls and reduces timeouts. The data health line also shows the latest quote count.",
+   "done": [],
+   "declined": []
+  },
+  {
+   "version": "2026-12-28-model-stats",
+   "date": "2026-12-28",
+   "notes": "Every AI verdict and trade now saves the AI provider and model that gave the advice. The Decision journal shows accuracy, average 5-day move, closed trade returns, win rate and profit/loss for each model, so you can see which models give good advice.",
+   "done": [],
+   "declined": []
+  },
+  {
+   "version": "2026-12-28-breaker-alerts",
+   "date": "2026-12-28",
+   "notes": "Roman sends one phone or Telegram alert when the data circuit breaker trips, with the reason and the resume time. He sends one more alert when it clears.",
+   "done": [],
+   "declined": []
   }
  ]
 }

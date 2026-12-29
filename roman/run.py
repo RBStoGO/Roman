@@ -17,7 +17,7 @@ def new_state():
             "signals": {}, "quant": {}, "ideas": [], "ideas_date": None, "heavy_at": None, "people_extra": {}, "people_date": None,
             "lifetime": {"since": None, "closed": 0, "wins": 0, "pnl": 0.0, "win_sum": 0.0, "loss_sum": 0.0, "by_sym": {}, "exits": {}}, "equity_daily": [], "day_start": {},
             "topic_watch": {}, "topics": [], "topics_date": None, "proposals": [], "proposals_date": None, "proposal_seq": 0,
-            "desk": {"record": {}, "talk": []}, "errors": [], "data_health": {}, "data_guard": {"sources": {}, "symbols": {}, "quotes": {}, "breaker": {}}, "seen_release": None, "daily": {}, "scorecard": {}, "journal": [], "ai_calls": [], "weekly": {}, "journal_summary": {}, "paused": False, "paused_at": None, "exit_rules": {}, "audit": {}}
+            "desk": {"record": {}, "talk": []}, "errors": [], "data_health": {}, "data_guard": {"sources": {}, "symbols": {}, "quotes": {}, "breaker": {}, "breaker_alert": {}}, "price_history": {"date": None, "rows": {}}, "seen_release": None, "daily": {}, "scorecard": {}, "journal": [], "ai_calls": [], "weekly": {}, "journal_summary": {}, "paused": False, "paused_at": None, "exit_rules": {}, "audit": {}}
 
 def load():
     """A missing file = first ever run (start fresh). A file that exists but can't be read is NEVER replaced
@@ -76,6 +76,39 @@ def notify(msg, important=False):
         except Exception as e:
             print("notify failed", e)
     return sent
+
+def _alert_breaker(st, now=None):
+    """Tell the owner once when the data circuit breaker trips and once when it clears.
+    Trip alerts say why trading paused and when it will resume. Failed sends are retried next heartbeat."""
+    if not isinstance(st, dict): return
+    t = now or dt.datetime.now(dt.timezone.utc).replace(tzinfo=None)
+    ts = t.isoformat(timespec="minutes")
+    g = st.setdefault("data_guard", {})
+    if not isinstance(g, dict): g = {}; st["data_guard"] = g
+    info = g.get("breaker_alert") if isinstance(g.get("breaker_alert"), dict) else {}
+    was_open = bool(info.get("open"))
+    if D.breaker_open(st, t):
+        until, why = D.breaker_until(st, t), D.breaker_reason(st, t)
+        if was_open:                                                     # same outage: keep the one trip alert
+            if info.get("until") != until or info.get("why") != why:
+                info.update({"until": until, "why": why})
+                g["breaker_alert"] = info
+            return
+        msg = f"Trading paused by the data circuit breaker until {until}. Why: {why}."
+        try: res = notify(msg, important=True)
+        except Exception as e: print("breaker alert failed:", e); res = False
+        if res is not False:
+            g["breaker_alert"] = {"open": True, "until": until, "why": why, "at": ts}
+        return
+    if was_open:
+        until = str(info.get("until") or "unknown time")
+        why = str(info.get("why") or "repeated price data failures")
+        msg = f"Data circuit breaker cleared. Trading can resume now (it was paused until {until} because {why})."
+        try: res = notify(msg, important=True)
+        except Exception as e: print("breaker alert failed:", e); res = False
+        if res is not False:
+            info.update({"open": False, "cleared": ts})
+            g["breaker_alert"] = info
 
 # NYSE full-day holidays and 1pm early closes (from NYSE's published calendar). Add 2029 before it starts.
 HOLIDAYS = {dt.date.fromisoformat(d) for d in (
@@ -233,7 +266,12 @@ def step(st, fetch, now, rng, titles_fn=lambda s: [], holdings_fn=lambda e: {}, 
     today = now.date().isoformat()
     merge_topic_watch(st)
     raw_fetch, paused_events = fetch, []
-    def fetch(sym, period="max"):
+    hist_cache = st.get("price_history")
+    if not isinstance(hist_cache, dict) or hist_cache.get("date") != today or not isinstance(hist_cache.get("rows"), dict):
+        hist_cache = {"date": today, "rows": {}}
+        st["price_history"] = hist_cache
+    hist_rows = hist_cache["rows"]
+    def _raw(sym, period):
         """Validate tickers, skip paused or known missing symbols, count price failures, and keep quote times."""
         if not D.valid_symbol(sym): raise D.SymbolProblem(f"invalid ticker symbol: {str(sym)[:20]}")
         if D.symbol_missing(st, sym, now): raise D.SymbolProblem(f"unknown ticker symbol: {sym} (checked recently)")
@@ -250,6 +288,32 @@ def step(st, fetch, now, rng, titles_fn=lambda s: [], holdings_fn=lambda e: {}, 
             return rows
         D.note_symbol_ok(st, sym)
         if period != "max": D.note_quote(st, sym, now)
+        return rows
+    def fetch(sym, period="max"):
+        """Daily history is saved once per day. Later heartbeats fetch only the latest price for 1y requests."""
+        if period != "1y":
+            return _raw(sym, period)
+        cached = hist_rows.get(sym)
+        if isinstance(cached, list) and len(cached) >= 5:
+            try:
+                rows = [(float(c), float(v)) for c, v in cached]
+            except (TypeError, ValueError):
+                rows = []
+            if rows:
+                quote = _raw(sym, "quote")
+                if not quote: raise RuntimeError("no latest price")
+                fresh = D.with_latest(rows, float(quote[-1][0]))
+                if fresh is rows:
+                    if D.note_symbol_fail(st, sym, now, "latest price jump is too large"): paused_events.append(sym)
+                    raise RuntimeError("latest price jump is too large")
+                return fresh
+        rows = _raw(sym, "1y")
+        if rows and len(rows) >= 5:
+            try:
+                keep = [[round(float(c), 4), int(round(float(v)))] for c, v in rows[-C.PRICE_HISTORY_KEEP:]]
+            except (TypeError, ValueError, IndexError):
+                keep = []
+            if len(keep) >= 5: hist_rows[sym] = keep
         return rows
     live, errs = fetch_many(fetch, [s for s in to_fetch(st) if not D.symbol_paused(st, s, now)], "1y")
     for s, e in [(s, e) for s, e in errs.items() if not isinstance(e, D.SymbolProblem)][:5]: err(st, ts, "price data", f"{s}: {e}")
@@ -330,6 +394,7 @@ def step(st, fetch, now, rng, titles_fn=lambda s: [], holdings_fn=lambda e: {}, 
     sig, quant, cands, passed = {}, {}, [], 0
     taken = {s["sym"] for s in st["shadow"]}
     breaker = D.breaker_open(st, now)
+    _alert_breaker(st, now)
     paused = bool(st.get("paused")) or breaker
     if breaker:
         err(st, ts, "price data", f"Trading paused by the data circuit breaker until {D.breaker_until(st, now)}: {D.breaker_reason(st, now)}")
@@ -365,6 +430,7 @@ def step(st, fetch, now, rng, titles_fn=lambda s: [], holdings_fn=lambda e: {}, 
             log(st, f"{ts} {sym} vetoed: reasons {f} mostly lost before (score {L.score(st, f):.0%})")
             continue
         ai = None
+        ai_provider = ai_model = None
         if ask_fn:
             try:
                 packet = {"symbol": sym, "price": round(price, 2), "team_notes": [r1["note"], r2["note"], c1["note"]], "headlines": titles_fn(sym)[:6], "roman_lessons": st.get("lessons", "")[:400]}
@@ -372,7 +438,11 @@ def step(st, fetch, now, rng, titles_fn=lambda s: [], holdings_fn=lambda e: {}, 
             except Exception as e:
                 err(st, ts, "AI opinion (carried on without it)", e)
         if ai:
-            J.record_ai(st, sym, price, ai["action"], ai["confidence"], ai.get("reason", ""), now)
+            src = LLM.verdict_source(st, sym)
+            J.record_ai(st, sym, price, ai["action"], ai["confidence"], ai.get("reason", ""), now,
+                        provider=src.get("provider"), model=src.get("model"))
+            if ai["action"] == "buy":
+                ai_provider, ai_model = src.get("provider"), src.get("model")
         if ai and ai["action"] == "skip" and ai["confidence"] >= C.AI_VETO_CONFIDENCE:
             J.record_reject(st, sym, price, f"AI veto ({ai['confidence']:.0%}): {ai['reason']}", now, "ai")
             log(st, f"{ts} {sym} AI veto ({ai['confidence']:.0%}): {ai['reason']}")
@@ -408,7 +478,7 @@ def step(st, fetch, now, rng, titles_fn=lambda s: [], holdings_fn=lambda e: {}, 
         if not c2["ok"]:
             J.record_reject(st, sym, price, f"risk check: {c2['note']}", now, "risk")
             log(st, f"{ts} {sym} passed research but blocked: {c2['note']}"); continue
-        A.trader_buy(st, sym, price, c2["spend"], ts, f, pl)
+        A.trader_buy(st, sym, price, c2["spend"], ts, f, pl, provider=ai_provider, model=ai_model)
         J.bought(st, sym, now)
         if meeting:
             st["positions"][sym]["votes"] = meeting["votes"]; T.post(st, ts, meeting, "BOUGHT")
@@ -508,8 +578,9 @@ def main():
     from . import filings as F
     F.update(st, all_symbols(), now)
     F.record_and_alert(st, now, notify)
-    try: G.scoreboard(st, price_fetch("SPY", "5d")[-1][0], today)
+    try: G.scoreboard(st, price_fetch("SPY", "quote")[-1][0], today)
     except Exception as e: print("scoreboard failed", e)
+    _alert_breaker(st, now)          # catch a trip or clear caused by the extra quote fetches after step()
     st["scorecard"] = SC.summary(st)
     st["journal_summary"] = {"journal": J.summary(st), "ai": J.ai_summary(st)}
     st["brain_status"] = LLM.status(st)

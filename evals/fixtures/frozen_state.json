@@ -20,7 +20,9 @@
       "rr": 2.0,
       "risk": 0.1,
       "be_r": 1.0,
-      "be": false
+      "be": false,
+      "provider": "gemini",
+      "model": "gemini-3.5-flash-lite"
     },
     "MSFT": {
       "qty": 50.0,
@@ -51,7 +53,9 @@
       "qty": 100.0,
       "sl": 90.0,
       "tp": 120.0,
-      "style": "core"
+      "style": "core",
+      "provider": "gemini",
+      "model": "gemini-3.5-flash-lite"
     },
     {
       "t": "2026-12-14T15:00",
@@ -70,7 +74,10 @@
       "price": 205.0,
       "qty": 10.0,
       "pnl": 250.0,
-      "why": "take profit"
+      "why": "take profit",
+      "ret": 0.1,
+      "provider": "gemini",
+      "model": "gemini-3.5-flash-lite"
     }
   ],
   "log": [
@@ -135,6 +142,7 @@
     "models": {},
     "cache": {},
     "vcache": {},
+    "vcache_meta": {},
     "calls_total": 0,
     "last_provider": null,
     "features": {},
@@ -201,7 +209,12 @@
     "sources": {},
     "symbols": {},
     "quotes": {},
-    "breaker": {}
+    "breaker": {},
+    "breaker_alert": {}
+  },
+  "price_history": {
+    "date": null,
+    "rows": {}
   },
   "seen_release": null,
   "daily": {},
@@ -279,7 +292,9 @@
       "due": "2026-12-14T16:30",
       "done": true,
       "ret": 0.03,
-      "ok": true
+      "ok": true,
+      "provider": "gemini",
+      "model": "gemini-3.5-flash-lite"
     },
     {
       "t": "2026-12-10T16:30",
@@ -291,7 +306,9 @@
       "due": "2026-12-15T16:30",
       "done": true,
       "ret": -0.01,
-      "ok": true
+      "ok": true,
+      "provider": "gemini",
+      "model": "gemini-3.5-flash-lite"
     },
     {
       "t": "2026-12-10T17:00",
@@ -303,7 +320,9 @@
       "due": "2026-12-15T17:00",
       "done": true,
       "ret": -0.02,
-      "ok": false
+      "ok": false,
+      "provider": "groq",
+      "model": "openai/gpt-oss-120b"
     },
     {
       "t": "2026-12-11T15:00",
@@ -315,7 +334,9 @@
       "due": "2026-12-16T15:00",
       "done": true,
       "ret": 0.01,
-      "ok": true
+      "ok": true,
+      "provider": "groq",
+      "model": "openai/gpt-oss-120b"
     }
   ],
   "weekly": {},
@@ -368,6 +389,36 @@
           "correct": 1,
           "accuracy": 0.5,
           "avg_confidence": 0.85
+        }
+      ],
+      "by_model": [
+        {
+          "provider": "gemini",
+          "model": "gemini-3.5-flash-lite",
+          "label": "gemini/gemini-3.5-flash-lite",
+          "n": 2,
+          "correct": 2,
+          "trades": 1,
+          "wins": 1,
+          "pnl": 250.0,
+          "accuracy": 1.0,
+          "avg_ret": 0.01,
+          "win_rate": 1.0,
+          "avg_trade_ret": 0.1
+        },
+        {
+          "provider": "groq",
+          "model": "openai/gpt-oss-120b",
+          "label": "groq/openai/gpt-oss-120b",
+          "n": 2,
+          "correct": 1,
+          "trades": 0,
+          "wins": 0,
+          "pnl": 0.0,
+          "accuracy": 0.5,
+          "avg_ret": -0.005,
+          "win_rate": null,
+          "avg_trade_ret": null
         }
       ]
     }
