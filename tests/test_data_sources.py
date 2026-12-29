@@ -345,3 +345,30 @@ def test_breaker_retrip_in_the_same_outage_keeps_one_trip_alert(monkeypatch):
         assert out["data_guard"]["breaker_alert"]["at"] == "2026-12-16T15:00"
     finally:
         C.LIVE_FLIP = True
+
+
+def test_source_paused_while_breaker_is_open_extends_breaker_end(monkeypatch):
+    _stats(monkeypatch)
+    for name in ("_yf", "_yahoo_direct", "_stooq", "_stockanalysis"):
+        monkeypatch.setattr(D, name, _boom)
+    st = run.new_state()
+    st["data_guard"]["breaker"] = {"fails": 3, "since": NOW.isoformat(timespec="minutes"),
+                                  "last": NOW.isoformat(timespec="minutes"), "why": "3 price fetches failed in a row",
+                                  "until": (NOW + dt.timedelta(minutes=10)).isoformat(timespec="minutes")}
+    assert D.breaker_until(st, NOW) == "2026-12-16 15:10 UTC"
+    for sym in ("AAPL", "MSFT", "NVDA"):
+        with pytest.raises(RuntimeError):
+            D.fetcher(st, NOW)(sym, "1y")
+    # The third failure pauses each source for 60 min, past the old breaker end, so the breaker extends too.
+    assert st["data_guard"]["sources"]["yfinance"]["paused_until"] == (NOW + dt.timedelta(minutes=C.DATA_PAUSE_MINUTES)).isoformat(timespec="minutes")
+    assert D.breaker_until(st, NOW) == "2026-12-16 16:00 UTC"
+
+    # A source pause that ends sooner does not shorten the breaker.
+    st2 = run.new_state()
+    st2["data_guard"]["breaker"] = {"fails": 3, "since": NOW.isoformat(timespec="minutes"),
+                                   "last": NOW.isoformat(timespec="minutes"), "why": "3 price fetches failed in a row",
+                                   "until": (NOW + dt.timedelta(minutes=90)).isoformat(timespec="minutes")}
+    for sym in ("AAPL", "MSFT", "NVDA"):
+        with pytest.raises(RuntimeError):
+            D.fetcher(st2, NOW)(sym, "1y")
+    assert D.breaker_until(st2, NOW) == "2026-12-16 16:30 UTC"
