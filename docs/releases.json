@@ -106,6 +106,41 @@
    "notes": "Roman sends one phone or Telegram alert when the data circuit breaker trips, with the reason and the resume time. He sends one more alert when it clears.",
    "done": [],
    "declined": []
+  },
+  {
+   "version": "2026-12-29-corporate-actions",
+   "date": "2026-12-29",
+   "notes": "Roman now handles stock splits on open positions (shares, entry, stop and target are adjusted so a split cannot trigger a fake stop-loss sale) and adds cash dividends for held shares to the paper account.",
+   "done": [],
+   "declined": []
+  },
+  {
+   "version": "2026-12-29-ai-alerts",
+   "date": "2026-12-29",
+   "notes": "Roman sends one phone or Telegram alert when all AI routes are unavailable, with the reason and when they may return, then one alert when the AI brain is back.",
+   "done": [],
+   "declined": []
+  },
+  {
+   "version": "2026-12-29-model-results",
+   "date": "2026-12-29",
+   "notes": "Roman keeps the AI results by model complete over time: verdicts for stocks that left the watchlist still get scored 5 days later, lifetime per-model totals survive the trimmed recent lists, and rows with fewer than 5 scored calls are marked as too few calls to trust.",
+   "done": [],
+   "declined": []
+  },
+  {
+   "version": "2026-12-29-breaker-dashboard",
+   "date": "2026-12-29",
+   "notes": "The dashboard now shows the data circuit breaker state, the reason new buys are paused, the resume time, and a short list of recent outages.",
+   "done": [],
+   "declined": []
+  },
+  {
+   "version": "2026-12-29-alert-delivery",
+   "date": "2026-12-29",
+   "notes": "Roman tracks which alert channel took each alert (Telegram and ntfy), shows the last important alerts on the dashboard, and warns when no channel is configured instead of marking the alert as sent.",
+   "done": [],
+   "declined": []
   }
  ]
 }

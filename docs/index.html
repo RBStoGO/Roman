@@ -272,6 +272,8 @@ html,body{overflow-anchor:none}
     <section data-tab="roman" class="card"><h2>What Roman learned (coin flips)</h2><div class="log" id="learn"></div></section>
     <section data-tab="roman" class="card full"><h2>Team notes and lessons</h2><div class="log" id="log"></div></section>
     <section data-tab="roman" class="card full"><h2>Error log <span class="subnote mut">what went wrong and how Roman handled it</span></h2><div class="log" id="errs"></div><div class="mut" id="dh" style="font-size:11.5px;margin-top:8px"></div></section>
+    <section data-tab="roman" class="card full"><h2>Data circuit breaker <span class="subnote mut">pauses new buys when price data keeps failing</span></h2><div class="metrics" id="breakerState"></div><h3>Recent outages</h3><div class="log" id="breakerHistory"></div></section>
+    <section data-tab="roman" class="card full"><h2>Last important alerts <span class="subnote mut">what Roman tried to send you, and which channels took it</span></h2><div id="alertWarn" class="mut" style="display:none;color:#ffb020;font-weight:650;margin-bottom:8px"></div><div class="log" id="alertLog"></div></section>
     <!-- Filings -->
     <section data-tab="filings" class="card full"><h2>Company filings <span class="subnote mut">from SEC.gov &middot; not advice &middot; Roman does not trade on this</span></h2><div id="filings"></div></section>
     <!-- Music -->
@@ -533,7 +535,7 @@ function renderText(){const ex=S.experiment||{},row=(n,e)=>e?`${n}: ${e.n} trade
   $("log").textContent=(S.lessons?"LESSONS ROMAN WROTE FOR HIMSELF:\n"+S.lessons+"\n\n----\n\n":"")+S.log.slice().reverse().slice(0,25).join("\n\n");
   $("brain").innerHTML=renderAiHealth(S.brain_status)}
 function render(){if(!S)return;if(!sel){sel=Object.keys(S.positions)[0]||watchSyms()[0]||"AAPL";renderTfs()}
-  renderKPIs();renderDaily();renderStrip();renderWatch();renderTape();renderQuant();renderPos();renderHeat();renderFilings();renderBench();renderScorecard();renderJournal();renderIdeas();renderProps();renderErrors();renderExits();renderMetrics();try{teamPanel()}catch(e){}try{ofcData()}catch(e){console.error("office",e)}renderText();
+  renderKPIs();renderDaily();renderStrip();renderWatch();renderTape();renderQuant();renderPos();renderHeat();renderFilings();renderBench();renderScorecard();renderJournal();renderIdeas();renderProps();renderBreaker();renderAlerts();renderErrors();renderExits();renderMetrics();try{teamPanel()}catch(e){}try{ofcData()}catch(e){console.error("office",e)}renderText();
   drawEq(eqChart._first===undefined);eqChart._first=1;renderMemory();
   drawMain(mainChart._first===undefined);mainChart._first=1;tick();
   if(lastTrades!==null&&S.trades.length>lastTrades){const t=S.trades[S.trades.length-1];hapticBurst(t.side==="BUY"?2:3);beep(t.side==="BUY"?[[660,.12],[880,.18]]:t.pnl>0?[[880,.12],[1175,.2]]:[[330,.2],[247,.25]])}
@@ -950,6 +952,73 @@ async function decide(p,dec){if(PENDING.has(p.id)||LOCALDEC[p.id])return;const u
    else toast(j.error||"Something went wrong ("+r.status+")")}
   catch(e){toast("Could not reach the helper. Check its address in Settings.")}
   finally{PENDING.delete(p.id);renderProps()}}
+// ---------- data circuit breaker ----------
+function breakerStatusView(){
+  const s=S&&S.breaker_status&&typeof S.breaker_status==="object"?S.breaker_status:null;
+  if(s&&typeof s.state==="string")return s;
+  const g=S&&S.data_guard&&typeof S.data_guard==="object"?S.data_guard:{};
+  const b=g.breaker&&typeof g.breaker==="object"?g.breaker:{};
+  const ts=x=>{const t=String(x||"");if(!t)return 0;const d=new Date(/(Z|[+-]\d\d:?\d\d)$/.test(t)?t:t+"Z");return d.getTime()||0};
+  const fmt=x=>{const n=ts(x);return n?new Date(n).toISOString().slice(0,16).replace("T"," ")+" UTC":""};
+  const open=!!(b.until&&ts(b.until)>Date.now());
+  const recent=(Array.isArray(g.breaker_history)?g.breaker_history:[]).slice(-5).reverse().filter(e=>e&&typeof e==="object").map(e=>({start:fmt(e.start),until:fmt(e.until),cleared:fmt(e.cleared),why:String(e.why||"repeated price data failures"),open:e.open===true}));
+  return {open:open,state:open?"open":"closed",reason:open?String(b.why||"repeated price data failures"):"",until:open?fmt(b.until):"",recent:recent};
+}
+function breakerStateHtml(status){
+  const s=status&&typeof status==="object"?status:{};
+  const open=s.open===true||s.state==="open";
+  const reason=open?String(s.reason||"repeated price data failures"):"No outage right now.";
+  const until=open?String(s.until||"unknown time"):"No pause";
+  const cells=[["State",`<b>${open?"Open":"Closed"}</b>`,open?"New buys are paused.":"New buys can run."],
+    ["Reason",`<b>${esc(reason)}</b>`,open?"Why price data paused new buys":"-"],
+    ["Resume time",`<b>${esc(until)}</b>`,open?"When new buys can start again":"-"]];
+  return cells.map(([t,v,sub])=>`<div><small>${t}</small>${v}<span class="sub">${esc(sub)}</span></div>`).join("");
+}
+function breakerRecentText(status){
+  const list=status&&Array.isArray(status.recent)?status.recent.filter(e=>e&&typeof e==="object").slice(0,5):[];
+  if(!list.length)return "No circuit breaker outages recorded yet.";
+  return list.map(e=>{
+    const start=String(e.start||"unknown time"),why=String(e.why||"repeated price data failures");
+    const until=String(e.until||"unknown time"),cleared=String(e.cleared||"");
+    return e.open===true?`${start} · OPEN · resumes ${until} · ${why}`:`${start} · cleared ${cleared||until} · ${why}`;
+  }).join("\n");
+}
+function renderBreaker(){const st=breakerStatusView();$("breakerState").innerHTML=breakerStateHtml(st);$("breakerHistory").textContent=breakerRecentText(st)}
+// ---------- end data circuit breaker ----------
+// ---------- alert delivery log ----------
+function alertChannelStatus(entry){
+  const ch=entry&&entry.channels&&typeof entry.channels==="object"?entry.channels:{};
+  const one=k=>ch[k]?String(ch[k]):"not configured";
+  return `Telegram: ${one("telegram")} · ntfy: ${one("ntfy")}`;
+}
+function alertLogText(alerts){
+  const list=(Array.isArray(alerts)?alerts:[]).filter(a=>a&&typeof a==="object"&&a.important===true).slice(-10).reverse();
+  if(!list.length)return "No important alerts recorded yet.";
+  return list.map(a=>{
+    const t=String(a.t||a.at||"").slice(0,16).replace("T"," ");
+    const msg=String(a.msg||a.message||"").slice(0,180);
+    const state=a.sent===true?"delivered":a.status==="no_channel"?"NOT SENT - no channel configured":"NOT SENT";
+    return `${t} UTC · ${state} · ${msg} · ${alertChannelStatus(a)}`;
+  }).join("\n");
+}
+function alertWarningText(channels,alerts){
+  const c=channels&&typeof channels==="object"?channels:null;
+  const known=c&&(typeof c.telegram==="boolean"||typeof c.ntfy==="boolean");
+  const list=(Array.isArray(alerts)?alerts:[]).filter(a=>a&&typeof a==="object");
+  const imp=list.filter(a=>a.important===true);
+  const last=imp.length?imp[imp.length-1]:(list.length?list[list.length-1]:null);
+  const none=known?(c.telegram!==true&&c.ntfy!==true):!!(last&&last.status==="no_channel");
+  if(!none)return "";
+  return "Warning: no alert channel is configured. Add TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID, or NTFY_TOPIC, so important alerts can reach you.";
+}
+function renderAlerts(){
+  const alerts=S&&Array.isArray(S.alerts)?S.alerts:[];
+  const warn=alertWarningText(S&&S.alert_channels,alerts);
+  const w=$("alertWarn");
+  if(w){w.textContent=warn;w.style.display=warn?"block":"none"}
+  $("alertLog").textContent=alertLogText(alerts);
+}
+// ---------- end alert delivery log ----------
 function renderErrors(){const e=(S.errors||[]).slice().reverse();$("errs").textContent=e.length?e.slice(0,40).map(x=>`${x.t.slice(5,16).replace("T"," ")} · ${x.w} · ${x.m}${x.n>1?"  (x"+x.n+")":""}`).join("\n"):"No errors. All good.";
   const d=S.data_health||{},tot=Object.values(d).reduce((a,b)=>a+b,0);$("dh").textContent=tot?`Price sources used since the last restart: main ${d.yfinance||0}, backup Yahoo ${d.yahoo_direct||0}, backup Stooq ${d.stooq||0}, backup StockAnalysis ${d.stockanalysis||0}, latest quotes ${d.quotes||0}, all failed ${d.failed||0}`:""}
 function renderBench(){const b=S.bench,p=v=>(v>=0?"+":"")+(v*100).toFixed(2)+"%",c=v=>v>=0?"up":"dn";$("bench").innerHTML=b?`<span>Roman vs S&amp;P 500 since ${esc(b.since)}</span><span class="pill">Roman <b class="num ${c(b.roman)}">${p(b.roman)}</b></span><span class="pill">S&amp;P 500 (SPY) <b class="num ${c(b.spy)}">${p(b.spy)}</b></span><span class="pill">${b.roman>=b.spy?"Roman is ahead":"S&P is ahead"}</span>`:""}
@@ -965,7 +1034,9 @@ function modelTableHtml(rows){
   return `<tr><th>AI model</th><th>Verdicts</th><th>Right</th><th>Avg 5-day move</th><th>Closed trades</th><th>Win rate</th><th>Avg trade return</th><th>P/L</th></tr>`+
     list.map(m=>{const p=m.provider?String(m.provider):"",mod=m.model?String(m.model):"";
       const who=p||mod?`${esc(p||"?")}${mod?" / "+esc(mod):""}`:"No AI / unknown";
-      return `<tr><td><b>${who}</b></td><td class="num">${num(m.n)?m.n:0}</td><td class="num">${pc(m.accuracy)}</td><td class="num ${cls(m.avg_ret)}">${num(m.avg_ret)?pct(m.avg_ret):"-"}</td><td class="num">${num(m.trades)?m.trades:0}</td><td class="num">${pc(m.win_rate)}</td><td class="num ${cls(m.avg_trade_ret)}">${num(m.avg_trade_ret)?pct(m.avg_trade_ret):"-"}</td><td class="num ${cls(m.pnl)}">${num(m.trades)&&m.trades>0&&num(m.pnl)?money(m.pnl):"-"}</td></tr>`}).join("");
+      const low=m.low_sample===true||m.trusted===false||(num(m.n)&&m.n<5);
+      const mark=low?' <span class="pill" title="Fewer than 5 scored calls">Too few calls to trust</span>':"";
+      return `<tr><td><b>${who}</b>${mark}</td><td class="num">${num(m.n)?m.n:0}</td><td class="num">${pc(m.accuracy)}</td><td class="num ${cls(m.avg_ret)}">${num(m.avg_ret)?pct(m.avg_ret):"-"}</td><td class="num">${num(m.trades)?m.trades:0}</td><td class="num">${pc(m.win_rate)}</td><td class="num ${cls(m.avg_trade_ret)}">${num(m.avg_trade_ret)?pct(m.avg_trade_ret):"-"}</td><td class="num ${cls(m.pnl)}">${num(m.trades)&&m.trades>0&&num(m.pnl)?money(m.pnl):"-"}</td></tr>`}).join("");
 }
 // ---------- end AI results by model ----------
 function renderJournal(){const d=S.journal_summary||{},j=d.journal||{},a=d.ai||{},hi=a.high||{};

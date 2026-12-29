@@ -77,7 +77,8 @@
       "why": "take profit",
       "ret": 0.1,
       "provider": "gemini",
-      "model": "gemini-3.5-flash-lite"
+      "model": "gemini-3.5-flash-lite",
+      "model_counted": true
     }
   ],
   "log": [
@@ -148,7 +149,9 @@
     "features": {},
     "bad_json": {},
     "rests": {},
-    "call_log": []
+    "call_log": [],
+    "ai_ok": 0.0,
+    "ai_fail": {}
   },
   "lessons": "Keep sample sizes in mind. Tech trades move together. Respect the stop and be honest about losses.",
   "lessons_date": null,
@@ -167,8 +170,37 @@
     "pnl": -10000.0,
     "win_sum": 8000.0,
     "loss_sum": -18000.0,
+    "dividends": 0.0,
     "by_sym": {},
-    "exits": {}
+    "exits": {},
+    "by_model": {
+      "gemini|gemini-3.5-flash-lite": {
+        "provider": "gemini",
+        "model": "gemini-3.5-flash-lite",
+        "n": 2,
+        "correct": 2,
+        "ret_sum": 0.019999999999999997,
+        "ret_n": 2,
+        "trades": 1,
+        "wins": 1,
+        "pnl": 250.0,
+        "trade_ret_sum": 0.1,
+        "trade_ret_n": 1
+      },
+      "groq|openai/gpt-oss-120b": {
+        "provider": "groq",
+        "model": "openai/gpt-oss-120b",
+        "n": 2,
+        "correct": 1,
+        "ret_sum": -0.01,
+        "ret_n": 2,
+        "trades": 0,
+        "wins": 0,
+        "pnl": 0.0,
+        "trade_ret_sum": 0.0,
+        "trade_ret_n": 0
+      }
+    }
   },
   "equity_daily": [
     [
@@ -205,17 +237,29 @@
   },
   "errors": [],
   "data_health": {},
+  "alerts": [],
+  "alert_channels": {
+    "telegram": false,
+    "ntfy": false
+  },
   "data_guard": {
     "sources": {},
     "symbols": {},
     "quotes": {},
     "breaker": {},
-    "breaker_alert": {}
+    "breaker_alert": {},
+    "breaker_history": []
   },
   "price_history": {
     "date": null,
     "rows": {}
   },
+  "corporate": {
+    "events": {},
+    "checked": {}
+  },
+  "dividends": [],
+  "ai_alert": {},
   "seen_release": null,
   "daily": {},
   "scorecard": {
@@ -294,7 +338,8 @@
       "ret": 0.03,
       "ok": true,
       "provider": "gemini",
-      "model": "gemini-3.5-flash-lite"
+      "model": "gemini-3.5-flash-lite",
+      "model_counted": true
     },
     {
       "t": "2026-12-10T16:30",
@@ -308,7 +353,8 @@
       "ret": -0.01,
       "ok": true,
       "provider": "gemini",
-      "model": "gemini-3.5-flash-lite"
+      "model": "gemini-3.5-flash-lite",
+      "model_counted": true
     },
     {
       "t": "2026-12-10T17:00",
@@ -322,7 +368,8 @@
       "ret": -0.02,
       "ok": false,
       "provider": "groq",
-      "model": "openai/gpt-oss-120b"
+      "model": "openai/gpt-oss-120b",
+      "model_counted": true
     },
     {
       "t": "2026-12-11T15:00",
@@ -336,7 +383,8 @@
       "ret": 0.01,
       "ok": true,
       "provider": "groq",
-      "model": "openai/gpt-oss-120b"
+      "model": "openai/gpt-oss-120b",
+      "model_counted": true
     }
   ],
   "weekly": {},
@@ -398,13 +446,15 @@
           "label": "gemini/gemini-3.5-flash-lite",
           "n": 2,
           "correct": 2,
-          "trades": 1,
-          "wins": 1,
-          "pnl": 250.0,
           "accuracy": 1.0,
           "avg_ret": 0.01,
+          "trades": 1,
+          "wins": 1,
           "win_rate": 1.0,
-          "avg_trade_ret": 0.1
+          "avg_trade_ret": 0.1,
+          "pnl": 250.0,
+          "low_sample": true,
+          "trusted": false
         },
         {
           "provider": "groq",
@@ -412,15 +462,18 @@
           "label": "groq/openai/gpt-oss-120b",
           "n": 2,
           "correct": 1,
-          "trades": 0,
-          "wins": 0,
-          "pnl": 0.0,
           "accuracy": 0.5,
           "avg_ret": -0.005,
+          "trades": 0,
+          "wins": 0,
           "win_rate": null,
-          "avg_trade_ret": null
+          "avg_trade_ret": null,
+          "pnl": 0.0,
+          "low_sample": true,
+          "trusted": false
         }
-      ]
+      ],
+      "min_calls": 5
     }
   },
   "paused": false,
@@ -475,5 +528,14 @@
     "since": "2026-10-01",
     "roman": -0.095,
     "spy": -0.02
+  },
+  "breaker_status": {
+    "open": false,
+    "state": "closed",
+    "reason": "",
+    "until": "",
+    "since": "",
+    "fails": 0,
+    "recent": []
   }
 }

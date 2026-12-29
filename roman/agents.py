@@ -1,6 +1,6 @@
 import datetime as dt
 """Roman's team: 2 researchers, 2 checkers, a boss who reads their reports, and 1 trader."""
-from . import config as C, signals as S, data as D, risk as RK
+from . import config as C, signals as S, data as D, risk as RK, journal as J
 from .universe import UNIVERSE
 
 def ret(closes, n):
@@ -143,4 +143,5 @@ def trader_sell(state, sym, price, now, why):
     if cost > 0:
         rec["ret"] = round(pnl / cost, 4)
     state["trades"].append(rec)
+    J.note_trade(state, rec)             # keep lifetime per-model totals before the trade list is trimmed
     return pnl

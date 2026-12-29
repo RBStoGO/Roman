@@ -1,5 +1,5 @@
 import datetime as dt, re, threading, xml.etree.ElementTree as ET
-from . import config as C
+from . import config as C, corporate as CORP
 
 SYMBOL_RE = re.compile(r"^[A-Z0-9^][A-Z0-9.=^-]{0,11}$")
 
@@ -44,6 +44,7 @@ def _guard(st):
     if not isinstance(g, dict): g = {}; st["data_guard"] = g
     for k in ("sources", "symbols", "quotes", "breaker"):
         if not isinstance(g.get(k), dict): g[k] = {}
+    if not isinstance(g.get("breaker_history"), list): g["breaker_history"] = []
     return g
 
 def _guard_read(st):
@@ -145,12 +146,101 @@ def breaker_until(st, now=None):
     until = _parse_ts(e.get("until"))
     return until.strftime("%Y-%m-%d %H:%M UTC") if until else ""
 
+def _utc_text(d):
+    return d.strftime("%Y-%m-%d %H:%M UTC") if d else ""
+
+def _breaker_hist(g):
+    hist = g.get("breaker_history") if isinstance(g.get("breaker_history"), list) else []
+    g["breaker_history"] = hist
+    return hist
+
+def _hist_close(g, now):
+    hist = g.get("breaker_history") if isinstance(g.get("breaker_history"), list) else None
+    if not hist: return
+    for e in hist:
+        if isinstance(e, dict) and e.get("open"):
+            e["open"] = False
+            e["cleared"] = _iso(now)
+
+def _hist_trip(g, now, end, why):
+    hist = _breaker_hist(g)
+    active = next((e for e in reversed(hist) if isinstance(e, dict) and e.get("open")), None)
+    until = _iso(end) if isinstance(end, dt.datetime) else str(end or "")
+    if active is not None:
+        active["until"] = until                                   # retrip in the same outage stays one entry
+        active["why"] = str(why)[:200]
+        return
+    hist.append({"start": _iso(now), "until": until, "why": str(why)[:200], "open": True})
+    del hist[:-C.DATA_BREAKER_HISTORY_KEPT]
+
+def _hist_extend(g, rest):
+    hist = g.get("breaker_history") if isinstance(g.get("breaker_history"), list) else None
+    if not hist: return
+    for e in reversed(hist):
+        if isinstance(e, dict) and e.get("open"):
+            e["until"] = _iso(rest)
+            return
+
+def breaker_history(st, limit=None):
+    """Recent circuit breaker outages, oldest first. Each entry has start, until, why, open and cleared times."""
+    g = _guard_read(st)
+    hist = g.get("breaker_history") if isinstance(g.get("breaker_history"), list) else []
+    out = [dict(e) for e in hist if isinstance(e, dict)]
+    n = C.DATA_BREAKER_HISTORY_KEPT if limit is None else limit
+    return out[-n:] if n else []
+
+def sync_breaker_history(st, now=None):
+    """Keep the recent-outage list in step with an open breaker, including saves from older versions."""
+    if not breaker_open(st, now): return
+    g = _guard(st)
+    if g is None: return
+    t = _now(now)
+    b = g.get("breaker") if isinstance(g.get("breaker"), dict) else {}
+    until = _parse_ts(b.get("until"))
+    why = str(b.get("why") or "repeated price data failures")[:200]
+    with _LOCK:
+        _hist_trip(g, t, until, why)
+
+def close_breaker_history(st, now=None):
+    """Mark an open outage in the recent history as cleared when the pause ends by time."""
+    g = _guard(st)
+    if g is None: return
+    t = _now(now)
+    with _LOCK:
+        _hist_close(g, t)
+
+def breaker_status(st, now=None):
+    """Dashboard snapshot: breaker state, reason, resume time and the recent outages (newest first)."""
+    t = _now(now)
+    opened = breaker_open(st, t)
+    g = _guard_read(st)
+    b = g.get("breaker") if isinstance(g.get("breaker"), dict) else {}
+    why = breaker_reason(st, t) if opened else ""
+    until = breaker_until(st, t) if opened else ""
+    recent = []
+    for e in breaker_history(st):
+        recent.append({"start": _utc_text(_parse_ts(e.get("start"))),
+                       "until": _utc_text(_parse_ts(e.get("until"))),
+                       "cleared": _utc_text(_parse_ts(e.get("cleared"))),
+                       "why": str(e.get("why") or "repeated price data failures")[:200],
+                       "open": bool(e.get("open"))})
+    if opened and not any(e["open"] for e in recent):
+        recent.append({"start": _utc_text(_parse_ts(b.get("since"))) or _utc_text(t),
+                       "until": until, "cleared": "", "why": why, "open": True})
+    recent.reverse()
+    fails = b.get("fails") if isinstance(b.get("fails"), (int, float)) and not isinstance(b.get("fails"), bool) else 0
+    return {"open": opened, "state": "open" if opened else "closed", "reason": why, "until": until,
+            "since": _utc_text(_parse_ts(b.get("since"))) if opened else "",
+            "fails": int(fails), "recent": recent[:C.DATA_BREAKER_HISTORY_KEPT]}
+
 def _breaker_success(g, now):
     if g is None: return
     with _LOCK:
         e = g.get("breaker") if isinstance(g.get("breaker"), dict) else {}
         until = _parse_ts(e.get("until"))
-        if not (until and until > now): g["breaker"] = {}
+        if not (until and until > now):
+            g["breaker"] = {}
+            _hist_close(g, now)
 
 def _breaker_fail(g, now, sym, msg):
     """Count one failed price fetch. Opens the breaker after too many in a row."""
@@ -169,6 +259,7 @@ def _breaker_fail(g, now, sym, msg):
                 rest = _parse_ts(src.get("paused_until")) if isinstance(src, dict) else None
                 if rest and rest > end: end = rest
             e["until"] = _iso(end)
+            _hist_trip(g, now, end, reason)
         g["breaker"] = e
 
 def _source_paused(g, name, now):
@@ -192,7 +283,9 @@ def _source_fail(g, name, now, msg=""):
             e["paused_until"] = _iso(rest)
             b = g.get("breaker") if isinstance(g.get("breaker"), dict) else None
             buntil = _parse_ts(b.get("until")) if isinstance(b, dict) else None
-            if buntil and buntil > now and rest > buntil: b["until"] = _iso(rest)   # keep the breaker open while the source rests
+            if buntil and buntil > now and rest > buntil:
+                b["until"] = _iso(rest)                           # keep the breaker open while the source rests
+                _hist_extend(g, rest)
 
 def _missing_symbol(e):
     """A bad or delisted symbol is not a data-source outage."""
@@ -439,6 +532,40 @@ def fetcher(st, now=None):
     def fetch(sym, period="max"):
         return history(sym, period, state=st, now=fixed)
     return fetch
+
+def _yahoo_actions(sym):
+    """Recent stock splits and cash dividends from Yahoo's chart events (one small call)."""
+    import requests
+    from urllib.parse import quote
+    last = None
+    for host in ("query1", "query2"):
+        try:
+            r = requests.get(f"https://{host}.finance.yahoo.com/v8/finance/chart/{quote(sym)}?range=1y&interval=1d&events=div%2Csplit",
+                             headers={"User-Agent": "Mozilla/5.0"}, timeout=20)
+            r.raise_for_status()
+            res = r.json()["chart"]["result"][0]
+            return CORP.yahoo_events(res.get("events"))
+        except Exception as e:
+            last = e
+    raise last
+
+def _yf_actions(sym):
+    """Backup split and dividend list from yfinance."""
+    import yfinance as yf
+    return CORP.yf_events(yf.Ticker(sym).actions)
+
+def actions(sym):
+    """Recent stock splits and cash dividends for one ticker, oldest first. Returns [] when none are known."""
+    if not valid_symbol(sym): return []
+    last = None
+    for fn in (_yahoo_actions, _yf_actions):
+        try:
+            evs = fn(sym)
+            if isinstance(evs, list): return evs
+        except Exception as e:
+            last = e
+    if last: raise last
+    return []
 
 def news(sym, limit=10):
     import requests

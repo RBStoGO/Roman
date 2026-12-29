@@ -33,7 +33,7 @@ def keys(p):
 
 def new_brain():
     return {"day": None, "used": {}, "cool": {}, "models": {}, "cache": {}, "vcache": {}, "vcache_meta": {}, "calls_total": 0,
-            "last_provider": None, "features": {}, "bad_json": {}, "rests": {}, "call_log": []}
+            "last_provider": None, "features": {}, "bad_json": {}, "rests": {}, "call_log": [], "ai_ok": 0.0, "ai_fail": {}}
 
 def _brain(st, now):
     b = st.setdefault("brain", new_brain())
@@ -42,7 +42,7 @@ def _brain(st, now):
     if b.get("day") != now.date().isoformat():
         b["day"] = now.date().isoformat(); b["used"] = {}; b["cache"] = {}; b["vcache"] = {}; b["vcache_meta"] = {}
     for k, default in (("used", {}), ("cool", {}), ("models", {}), ("cache", {}), ("vcache", {}), ("vcache_meta", {}),
-                       ("features", {}), ("bad_json", {}), ("rests", {}), ("call_log", [])):
+                       ("features", {}), ("bad_json", {}), ("rests", {}), ("call_log", []), ("ai_ok", 0.0), ("ai_fail", {})):
         if not isinstance(b.get(k), type(default)): b[k] = default
     return b
 
@@ -136,6 +136,7 @@ def ask(st, messages, now, max_tokens=400, cache=False, job=None):
         b["last_call"] = {"provider": "cache", "model": None}
         return b["cache"][ck]
     t = _ts(now)
+    reasons = []
     for p, model in route_for(job):
         if b["used"].get(p, 0) >= C.DAILY_CAPS.get(p, 50): continue       # saving today's free quota
         if _model_resting(b, p, model, t): continue                      # this model is resting after repeated bad JSON
@@ -149,21 +150,135 @@ def ask(st, messages, now, max_tokens=400, cache=False, job=None):
             except requests.HTTPError as e:
                 code = getattr(e.response, "status_code", 0) or 0
                 if code in (400, 404):
+                    reasons.append(f"{p}/{model} answered HTTP {code}")
                     break                                                    # pinned model unavailable: try the next route entry
                 if p == "gemini" and code == 403:
+                    reasons.append(f"{p}/{model} answered HTTP 403")
                     continue                                                 # model may not be free for this key: try the next key/model
+                reasons.append(f"{p} answered HTTP {code or 'error'}")
                 b["cool"][kid] = t + (86400 if code in (401, 403) else 900 if code == 429 else 300)
                 continue
             except Exception:
+                reasons.append(f"{p} request failed")
                 b["cool"][kid] = t + 300
                 continue
             if text and text.strip():
                 b["used"][p] = b["used"].get(p, 0) + 1; b["calls_total"] += 1; b["last_provider"] = p
+                b["ai_ok"] = t; b["ai_fail"] = {}
                 if not isinstance(b.get("last_call"), dict):
                     b["last_call"] = {"provider": p, "model": model}
                 if cache: b["cache"][ck] = text
                 return text.strip()
+    if any(keys(p) for p in ORDER):
+        b["ai_fail"] = {"at": t, "why": "; ".join(list(dict.fromkeys(reasons)))[:240] or "no AI route could take the call"}
     return None
+
+def _provider_models(p):
+    """Every model pinned for provider p across the job routes, with env overrides, in first-seen order."""
+    env_model = os.environ.get(p.upper() + "_MODEL")
+    out = []
+    for route in list(C.AI_JOB_ROUTES.values()) + [C.AI_DEFAULT_ROUTE]:
+        for prov, model in route:
+            if prov != p: continue
+            m = env_model or model
+            if m and m not in out: out.append(m)
+    if not out:
+        m = env_model or C.AI_PROVIDER_MODELS.get(p)
+        if m: out.append(m)
+    return out
+
+def _fmt_until(ts):
+    if not isinstance(ts, (int, float)) or isinstance(ts, bool): return ""
+    try:
+        return dt.datetime.fromtimestamp(float(ts), dt.timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
+    except (OverflowError, OSError, ValueError):
+        return ""
+
+def availability(st, now=None):
+    """Can any configured AI provider take a call now?
+    Returns configured, ok, why (plain reason when not ok), until (UTC text) and until_ts (epoch seconds).
+    A route is usable when its provider has a key, its daily call budget is not spent, at least one
+    pinned model is not resting after bad JSON, and at least one key is not cooling after an error."""
+    tdt = now or dt.datetime.now(dt.timezone.utc)
+    if tdt.tzinfo is not None: tdt = tdt.astimezone(dt.timezone.utc).replace(tzinfo=None)
+    out = {"configured": False, "ok": False, "why": "no AI provider keys are set", "until": "", "until_ts": None}
+    if not isinstance(st, dict): return out
+    b = _brain(st, tdt)
+    t = _ts(tdt)
+    have = [p for p in ORDER if keys(p)]
+    out["configured"] = bool(have)
+    if not have: return out
+    why_parts, times = [], []
+    for p in have:
+        used = b["used"].get(p, 0)
+        used = used if isinstance(used, (int, float)) and not isinstance(used, bool) else 0
+        cap = C.DAILY_CAPS.get(p, 50)
+        if used >= cap:
+            day = tdt.date() + dt.timedelta(days=1)
+            cap_ts = _ts(dt.datetime(day.year, day.month, day.day))
+            cap_why = f"{p} reached its daily call limit ({int(used)}/{cap})"
+        else:
+            cap_ts, cap_why = t, ""
+        models = _provider_models(p)
+        model_ts, model_why = None, ""
+        if not models:
+            model_why = f"{p} has no AI model pinned"
+        else:
+            rest_rows, one_free = [], False
+            for m in models:
+                entry = b["rests"].get(f"{p}/{m}") if isinstance(b["rests"], dict) else None
+                until = entry.get("until") if isinstance(entry, dict) else 0
+                if isinstance(until, (int, float)) and not isinstance(until, bool) and until > t:
+                    rest_rows.append((float(until), m, str(entry.get("why") or "repeated bad JSON replies")))
+                else:
+                    one_free = True
+                    break
+            if one_free:
+                model_ts = t
+            elif rest_rows:
+                model_ts = min(x[0] for x in rest_rows)
+                first = min(rest_rows)
+                model_why = f"{p}/{first[1]} resting after bad replies ({first[2][:120]})"
+                if len(rest_rows) > 1:
+                    model_why += f" and {len(rest_rows) - 1} more model{'s' if len(rest_rows) > 2 else ''}"
+        key_rows, one_key_free = [], False
+        for k in keys(p):
+            kid = p + hashlib.sha1(k.encode()).hexdigest()[:6]
+            until = b["cool"].get(kid, 0)
+            if isinstance(until, (int, float)) and not isinstance(until, bool) and until > t:
+                key_rows.append(float(until))
+            else:
+                one_key_free = True
+                break
+        if one_key_free:
+            key_ts, key_why = t, ""
+        elif key_rows:
+            key_ts, key_why = min(key_rows), f"all {p} keys are resting after recent errors"
+        else:
+            key_ts, key_why = t, ""
+        ready = cap_ts <= t and model_ts is not None and model_ts <= t and key_ts <= t
+        if ready:
+            out["ok"] = True
+            break
+        parts = []
+        if cap_ts > t: parts.append(cap_why)
+        if model_ts is None or model_ts > t: parts.append(model_why)
+        if key_ts > t: parts.append(key_why)
+        why_parts.append(f"{p}: " + ", ".join(x for x in parts if x))
+        if model_ts is not None:
+            times.append(max(cap_ts, model_ts, key_ts))
+    if out["ok"]:
+        fail = b.get("ai_fail") if isinstance(b.get("ai_fail"), dict) else None
+        ok_at = b.get("ai_ok") if isinstance(b.get("ai_ok"), (int, float)) and not isinstance(b.get("ai_ok"), bool) else 0
+        if fail and isinstance(fail.get("at"), (int, float)) and not isinstance(fail.get("at"), bool) and fail["at"] > ok_at:
+            out["ok"] = False
+            out["why"] = f"all AI routes failed on the last call ({str(fail.get('why') or 'no route answered')[:200]})"
+        return out
+    out["why"] = "; ".join(why_parts) or "all AI routes are unavailable"
+    if times:
+        out["until_ts"] = min(times)
+        out["until"] = _fmt_until(out["until_ts"])
+    return out
 
 def status(st):
     b = st.get("brain") or new_brain()

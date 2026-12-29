@@ -12,7 +12,7 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from roman import config as C, journal as J, llm as LLM, risk as RK, run as RUN, scorecard as SC
+from roman import config as C, data as D, journal as J, llm as LLM, risk as RK, run as RUN, scorecard as SC
 
 FIXTURE = Path(__file__).resolve().parent / "fixtures" / "frozen_state.json"
 
@@ -65,7 +65,7 @@ def build_state():
         "bench": {"since": "2026-10-01", "roman": -0.095, "spy": -0.02},
         "lifetime": {
             "since": "2026-09-01", "closed": 10, "wins": 4, "pnl": -10000.0,
-            "win_sum": 8000.0, "loss_sum": -18000.0, "by_sym": {}, "exits": {},
+            "win_sum": 8000.0, "loss_sum": -18000.0, "dividends": 0.0, "by_sym": {}, "exits": {},
         },
         "watch": {
             "WMT": {"group": "XLP", "peers": ["COST", "PG", "KO"], "leader": True,
@@ -104,6 +104,8 @@ def build_state():
     })
     st["scorecard"] = SC.summary(st)
     st["journal_summary"] = {"journal": J.summary(st), "ai": J.ai_summary(st)}
+    st["breaker_status"] = D.breaker_status(st, "2026-12-16T15:00")
+    st["alert_channels"] = RUN.alert_channels()
     st["exit_rules"] = {
         "profiles": C.EXIT_PROFILES,
         "explore": {"sl_scale": C.EXPLORE_SL_SCALE, "rr": C.EXPLORE_RR},

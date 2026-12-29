@@ -10,6 +10,7 @@ from pathlib import Path
 import pytest
 
 from roman import agents as A, config as C, journal as J, llm as LLM, run
+from roman.universe import UNIVERSE
 
 NOW = dt.datetime(2026, 12, 16, 15, 0)
 ROOT = Path(__file__).resolve().parents[1]
@@ -122,9 +123,12 @@ def test_ai_summary_groups_accuracy_and_trade_returns_by_model():
     assert groq["avg_ret"] == pytest.approx(-0.05)
     assert groq["trades"] == 1 and groq["wins"] == 0 and groq["win_rate"] == 0.0
     assert groq["pnl"] < 0 and groq["avg_trade_ret"] < 0
+    assert gem["low_sample"] is True and gem["trusted"] is False      # only 2 scored calls
+    assert groq["low_sample"] is True and groq["trusted"] is False
     none = rows[(None, None)]
     assert none["label"] == "unknown" and none["n"] == 0 and none["accuracy"] is None
     assert none["trades"] == 1 and none["win_rate"] == 1.0 and none["avg_trade_ret"] > 0
+    assert none["low_sample"] is True and none["trusted"] is False
 
 
 def test_ai_summary_handles_old_records_without_provider_or_model():
@@ -158,4 +162,77 @@ def test_dashboard_renders_model_table_with_escaped_names_and_values(monkeypatch
     assert "gemini / flash&lt;" in one and "flash<" not in one
     assert "50%" in one and "+1.00%" in one and "$25.00" in one and "+10.00%" in one
     assert "AI model" in one and "Verdicts" in one and "Avg trade return" in one
+    assert "Too few calls to trust" in one                    # n=2 is below the trust minimum
     assert "No AI verdicts or AI-backed trades yet" in out["empty"]
+
+
+def test_step_scores_verdicts_for_stocks_that_left_the_watchlist(monkeypatch):
+    assert "GONE" not in UNIVERSE and "LEFT" not in UNIVERSE
+    monkeypatch.setattr(C, "LIVE_FLIP", False)
+    st = run.new_state()
+    later = NOW + dt.timedelta(days=5, minutes=5)
+    st["weekly"] = {"week": J.week_key(later)}
+    J.record_ai(st, "GONE", 100.0, "buy", 0.8, "strong", NOW, provider="gemini", model="m1")
+    J.record_reject(st, "LEFT", 50.0, "AI veto (80%): weak", NOW, "ai")
+    base = fake_fetch("up")
+    asked = []
+
+    def fetch(sym, period):
+        asked.append((sym, period))
+        if sym == "GONE":
+            return [(125.0, 1e6)] if period == "quote" else [(100.0 + i, 1e6) for i in range(260)]
+        if sym == "LEFT":
+            return [(45.0, 1e6)] if period == "quote" else [(50.0 + i * 0.05, 1e6) for i in range(260)]
+        return base(sym, period)
+
+    out = run.step(st, fetch, later, random.Random(0))
+    call = next(c for c in out["ai_calls"] if c["sym"] == "GONE")
+    assert call["done"] is True and call["ok"] is True and call["ret"] == pytest.approx(0.25)
+    rej = next(e for e in out["journal"] if e["sym"] == "LEFT")
+    assert rej["done"] is True and rej["ret"] == pytest.approx(-0.10)
+    assert ("GONE", "quote") in asked and ("LEFT", "quote") in asked
+    row = next(g for g in out["journal_summary"]["ai"]["by_model"] if g["model"] == "m1")
+    assert row["n"] == 1 and row["accuracy"] == 1.0
+
+
+def test_lifetime_model_totals_survive_trimmed_ai_calls_and_trades(monkeypatch):
+    monkeypatch.setattr(J, "MAX_AI", 2)
+    monkeypatch.setattr(C, "TRADES_KEPT", 2)
+    st = run.new_state()
+    for i in range(6):
+        sym = f"S{i}"
+        J.record_ai(st, sym, 100.0, "buy", 0.8, "ok", NOW + dt.timedelta(days=i), provider="gemini", model="m1")
+        assert J.update(st, {sym: 110.0}, NOW + dt.timedelta(days=i + 5)) == 1
+    assert len(st["ai_calls"]) == 2                       # the recent list holds only the last 2
+    for i in range(4):
+        sym = f"T{i}"
+        A.trader_buy(st, sym, 100.0, 1000.0, (NOW + dt.timedelta(days=i)).isoformat(timespec="minutes"), [], None,
+                     provider="gemini", model="m1")
+        A.trader_sell(st, sym, 110.0 if i % 2 == 0 else 90.0, (NOW + dt.timedelta(days=i + 6)).isoformat(timespec="minutes"),
+                      "take profit")
+    st["trades"] = st["trades"][-C.TRADES_KEPT:]
+    assert len(st["trades"]) == 2                        # the recent list is trimmed
+    s = J.ai_summary(st)
+    row = next(g for g in s["by_model"] if g["provider"] == "gemini" and g["model"] == "m1")
+    assert row["n"] == 6 and row["correct"] == 6 and row["accuracy"] == 1.0
+    assert row["trades"] == 4 and row["wins"] == 2 and row["win_rate"] == 0.5
+    assert row["avg_trade_ret"] is not None and row["low_sample"] is False and row["trusted"] is True
+    ledger = st["lifetime"]["by_model"]["gemini|m1"]
+    assert ledger["n"] == 6 and ledger["trades"] == 4
+    # Reading the summary again must not count the same records twice.
+    again = next(g for g in J.ai_summary(st)["by_model"] if g["provider"] == "gemini" and g["model"] == "m1")
+    assert again["n"] == 6 and again["trades"] == 4 and again["pnl"] == row["pnl"]
+
+
+def test_model_rows_mark_too_few_calls():
+    st = run.new_state()
+    for provider, model, count in (("groq", "few", 4), ("gemini", "many", 5)):
+        for i in range(count):
+            sym = f"{provider[0].upper()}{model[0].upper()}{i}"
+            J.record_ai(st, sym, 100.0, "buy", 0.8, "ok", NOW + dt.timedelta(days=i), provider=provider, model=model)
+            J.update(st, {sym: 110.0}, NOW + dt.timedelta(days=i + 5))
+    s = J.ai_summary(st)
+    rows = {(g["provider"], g["model"]): g for g in s["by_model"]}
+    assert rows[("groq", "few")]["low_sample"] is True and rows[("groq", "few")]["trusted"] is False
+    assert rows[("gemini", "many")]["low_sample"] is False and rows[("gemini", "many")]["trusted"] is True
+    assert s["min_calls"] == J.MODEL_MIN_CALLS == 5

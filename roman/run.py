@@ -1,7 +1,7 @@
 import json, os, random, datetime as dt
 from concurrent.futures import ThreadPoolExecutor
 from zoneinfo import ZoneInfo
-from . import traders as T, config as C, exits as XT, agents as A, data as D, signals as S, learn as L, discovery as X, people as P, llm as LLM, chat as CH, telegram as TG, scorecard as SC, journal as J, risk as RK, controls as CTL, audit as AUD
+from . import traders as T, config as C, exits as XT, agents as A, data as D, signals as S, learn as L, discovery as X, people as P, llm as LLM, chat as CH, telegram as TG, scorecard as SC, journal as J, risk as RK, controls as CTL, audit as AUD, corporate as CORP
 from .ideas import add_idea
 from .universe import UNIVERSE, all_symbols
 
@@ -15,9 +15,9 @@ def new_state():
             "people": {"pending": [], "track": {}, "seen": [], "scan_at": None},
             "brain": LLM.new_brain(), "lessons": "", "lessons_date": None, "tg_offset": 0,
             "signals": {}, "quant": {}, "ideas": [], "ideas_date": None, "heavy_at": None, "people_extra": {}, "people_date": None,
-            "lifetime": {"since": None, "closed": 0, "wins": 0, "pnl": 0.0, "win_sum": 0.0, "loss_sum": 0.0, "by_sym": {}, "exits": {}}, "equity_daily": [], "day_start": {},
+            "lifetime": {"since": None, "closed": 0, "wins": 0, "pnl": 0.0, "win_sum": 0.0, "loss_sum": 0.0, "dividends": 0.0, "by_sym": {}, "exits": {}, "by_model": {}}, "equity_daily": [], "day_start": {},
             "topic_watch": {}, "topics": [], "topics_date": None, "proposals": [], "proposals_date": None, "proposal_seq": 0,
-            "desk": {"record": {}, "talk": []}, "errors": [], "data_health": {}, "data_guard": {"sources": {}, "symbols": {}, "quotes": {}, "breaker": {}, "breaker_alert": {}}, "price_history": {"date": None, "rows": {}}, "seen_release": None, "daily": {}, "scorecard": {}, "journal": [], "ai_calls": [], "weekly": {}, "journal_summary": {}, "paused": False, "paused_at": None, "exit_rules": {}, "audit": {}}
+            "desk": {"record": {}, "talk": []}, "errors": [], "data_health": {}, "alerts": [], "alert_channels": {}, "data_guard": {"sources": {}, "symbols": {}, "quotes": {}, "breaker": {}, "breaker_alert": {}, "breaker_history": []}, "price_history": {"date": None, "rows": {}}, "corporate": {"events": {}, "checked": {}}, "dividends": [], "ai_alert": {}, "seen_release": None, "daily": {}, "scorecard": {}, "journal": [], "ai_calls": [], "weekly": {}, "journal_summary": {}, "paused": False, "paused_at": None, "exit_rules": {}, "audit": {}}
 
 def load():
     """A missing file = first ever run (start fresh). A file that exists but can't be read is NEVER replaced
@@ -57,25 +57,88 @@ def save(st):
     with open(tmp, "w") as f: json.dump(st, f)
     os.replace(tmp, STATE)
 
-def notify(msg, important=False):
-    """Print and send on every configured channel. Returns True if at least one channel took it,
-    False if every configured channel failed, and None if no channel is set or quiet mode skipped it."""
+ALERT_LOG_KEPT = C.ALERT_LOG_KEPT
+_ACTIVE_ALERT_STATE = None
+_ACTIVE_ALERT_NOW = None
+LAST_ALERT = {}                   # last alert delivery record, even when no state is attached
+
+def alert_channels():
+    """Which alert channels are configured right now: Telegram needs bot token and chat id; ntfy needs a topic."""
+    tok, owner = os.environ.get("TELEGRAM_BOT_TOKEN"), os.environ.get("TELEGRAM_CHAT_ID")
+    return {"telegram": bool(tok and owner), "ntfy": bool(C.NTFY_TOPIC)}
+
+def _alert_stamp(now=None):
+    if isinstance(now, dt.datetime):
+        d = now
+    elif isinstance(now, str):
+        try: d = dt.datetime.fromisoformat(now.strip().replace("Z", "+00:00"))
+        except ValueError: d = dt.datetime.now(dt.timezone.utc).replace(tzinfo=None)
+    else:
+        d = dt.datetime.now(dt.timezone.utc).replace(tzinfo=None)
+    if d.tzinfo is not None: d = d.astimezone(dt.timezone.utc).replace(tzinfo=None)
+    return d.isoformat(timespec="minutes")
+
+def _log_alert(st, rec):
+    global LAST_ALERT
+    LAST_ALERT = rec
+    if not isinstance(st, dict): return
+    rows = st.get("alerts")
+    if not isinstance(rows, list): rows = []; st["alerts"] = rows
+    rows.append(rec)
+    del rows[:-ALERT_LOG_KEPT]
+    st["alert_channels"] = alert_channels()
+
+def notify(msg, important=False, state=None, now=None):
+    """Print and send on every configured channel, and record what each channel did.
+    Returns True if at least one channel took it, False if a send was tried and none succeeded
+    (including when no channel is configured: it warns and returns False), and None if quiet mode skipped it."""
     print("NOTIFY:", msg)
     if not important and C.NOTIFY != "all": return None      # quiet mode: Roman doesn't talk unless it matters
     tok, owner = os.environ.get("TELEGRAM_BOT_TOKEN"), os.environ.get("TELEGRAM_CHAT_ID")
-    tg_on, ntfy_on = bool(tok and owner), bool(C.NTFY_TOPIC)
-    if not (tg_on or ntfy_on): return None
-    sent = False
-    if tg_on and TG.send(tok, owner, "Roman: " + msg) is not False: sent = True
+    chans = alert_channels()
+    tg_on, ntfy_on = chans["telegram"], chans["ntfy"]
+    target = state if isinstance(state, dict) else (_ACTIVE_ALERT_STATE if isinstance(_ACTIVE_ALERT_STATE, dict) else None)
+    stamp = _alert_stamp(now if now is not None else _ACTIVE_ALERT_NOW)
+    text = str(msg)
+    if not (tg_on or ntfy_on):
+        warning = ("WARNING: no alert channel is configured. Set TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID, "
+                   "or NTFY_TOPIC. Alert not sent: " + text)
+        print(warning)
+        _log_alert(target, {"t": stamp, "at": stamp, "msg": text[:300], "message": text[:300], "important": bool(important),
+                            "sent": False, "status": "no_channel",
+                            "channels": {"telegram": "not configured", "ntfy": "not configured"},
+                            "delivered": {"telegram": False, "ntfy": False}, "warn": warning[:300]})
+        return False
+    tg_sent = False
+    if tg_on:
+        try: tg_sent = TG.send(tok, owner, "Roman: " + text) is not False
+        except Exception as e: print("notify failed: telegram", e)
+    ntfy_sent = False
     if ntfy_on:
         try:
             import requests
-            r = requests.post(f"https://ntfy.sh/{C.NTFY_TOPIC}", data=msg.encode(), headers={"Title": "Roman"}, timeout=10)
-            if r.status_code < 400: sent = True
+            r = requests.post(f"https://ntfy.sh/{C.NTFY_TOPIC}", data=text.encode(), headers={"Title": "Roman"}, timeout=10)
+            if r.status_code < 400: ntfy_sent = True
             else: print("notify failed: ntfy answered", r.status_code)
         except Exception as e:
             print("notify failed", e)
+    sent = tg_sent or ntfy_sent
+    channels = {"telegram": ("sent" if tg_sent else "failed") if tg_on else "not configured",
+                "ntfy": ("sent" if ntfy_sent else "failed") if ntfy_on else "not configured"}
+    _log_alert(target, {"t": stamp, "at": stamp, "msg": text[:300], "message": text[:300], "important": bool(important),
+                        "sent": bool(sent), "status": "sent" if sent else "failed", "channels": channels,
+                        "delivered": {"telegram": bool(tg_sent), "ntfy": bool(ntfy_sent)}})
     return sent
+
+def _notify_for(st, msg, important=False, now=None):
+    """Call notify() with state attached so the per-channel delivery record goes into st["alerts"]."""
+    global _ACTIVE_ALERT_STATE, _ACTIVE_ALERT_NOW
+    old_s, old_n = _ACTIVE_ALERT_STATE, _ACTIVE_ALERT_NOW
+    _ACTIVE_ALERT_STATE, _ACTIVE_ALERT_NOW = (st if isinstance(st, dict) else old_s), now
+    try:
+        return notify(msg, important=important)
+    finally:
+        _ACTIVE_ALERT_STATE, _ACTIVE_ALERT_NOW = old_s, old_n
 
 def _alert_breaker(st, now=None):
     """Tell the owner once when the data circuit breaker trips and once when it clears.
@@ -88,6 +151,7 @@ def _alert_breaker(st, now=None):
     info = g.get("breaker_alert") if isinstance(g.get("breaker_alert"), dict) else {}
     was_open = bool(info.get("open"))
     if D.breaker_open(st, t):
+        D.sync_breaker_history(st, t)
         until, why = D.breaker_until(st, t), D.breaker_reason(st, t)
         if was_open:                                                     # same outage: keep the one trip alert
             if info.get("until") != until or info.get("why") != why:
@@ -95,20 +159,54 @@ def _alert_breaker(st, now=None):
                 g["breaker_alert"] = info
             return
         msg = f"Trading paused by the data circuit breaker until {until}. Why: {why}."
-        try: res = notify(msg, important=True)
+        try: res = _notify_for(st, msg, important=True, now=t)
         except Exception as e: print("breaker alert failed:", e); res = False
         if res is not False:
             g["breaker_alert"] = {"open": True, "until": until, "why": why, "at": ts}
         return
+    D.close_breaker_history(st, t)
     if was_open:
         until = str(info.get("until") or "unknown time")
         why = str(info.get("why") or "repeated price data failures")
         msg = f"Data circuit breaker cleared. Trading can resume now (it was paused until {until} because {why})."
-        try: res = notify(msg, important=True)
+        try: res = _notify_for(st, msg, important=True, now=t)
         except Exception as e: print("breaker alert failed:", e); res = False
         if res is not False:
             info.update({"open": False, "cleared": ts})
             g["breaker_alert"] = info
+
+def _alert_ai(st, now=None):
+    """Tell the owner once when no AI route can answer, with why and when it may return, and once when it recovers.
+    Failed sends are retried next heartbeat. A long outage keeps one trip alert and updates its stored end time."""
+    if not isinstance(st, dict): return
+    t = now or dt.datetime.now(dt.timezone.utc).replace(tzinfo=None)
+    ts = t.isoformat(timespec="minutes")
+    info = st.get("ai_alert") if isinstance(st.get("ai_alert"), dict) else {}
+    was_open = bool(info.get("open"))
+    av = LLM.availability(st, t)
+    if av.get("configured") and not av.get("ok"):
+        why = str(av.get("why") or "all AI routes are unavailable")[:300]
+        until = str(av.get("until") or "the next check")
+        if was_open:
+            if info.get("until") != until or info.get("why") != why:
+                info.update({"until": until, "why": why})
+                st["ai_alert"] = info
+            return
+        msg = f"Roman's AI brain is unavailable until {until}. Why: {why}."
+        try: res = _notify_for(st, msg, important=True, now=t)
+        except Exception as e: print("AI alert failed:", e); res = False
+        if res is not False:
+            st["ai_alert"] = {"open": True, "until": until, "why": why, "at": ts}
+        return
+    if was_open and av.get("ok"):
+        until = str(info.get("until") or "an unknown time")
+        why = str(info.get("why") or "all AI routes were unavailable")
+        msg = f"Roman's AI brain is back. It was unavailable until {until} because {why}."
+        try: res = _notify_for(st, msg, important=True, now=t)
+        except Exception as e: print("AI alert failed:", e); res = False
+        if res is not False:
+            info.update({"open": False, "cleared": ts})
+            st["ai_alert"] = info
 
 # NYSE full-day holidays and 1pm early closes (from NYSE's published calendar). Add 2029 before it starts.
 HOLIDAYS = {dt.date.fromisoformat(d) for d in (
@@ -169,7 +267,8 @@ def check_account(st, ts, notify_fn=None):
         msg = "Account check failed: " + "; ".join(problems)
         err(st, ts, "account check", msg)
         if not same:
-            (notify_fn or notify)(msg[:700], important=True)
+            if notify_fn: notify_fn(msg[:700], important=True)
+            else: _notify_for(st, msg[:700], important=True, now=ts)
     return problems
 
 def merge_topic_watch(st):
@@ -259,13 +358,13 @@ def make_bt(full, today, sym):
     sample = [round(r, 4) for r in rets[::max(1, len(rets) // 40)][:40]]      # small, evenly spread sample of past trades
     return {"v": 2, "date": today, "stats": S.backtest_stats(rets), "rets": sample, "years": round(len(full) / 252, 1)}
 
-def step(st, fetch, now, rng, titles_fn=lambda s: [], holdings_fn=lambda e: {}, screener_fn=lambda n: [], inst_fn=lambda s: 0.0, person_news_fn=lambda q: [], insider_fn=lambda s: 0.0, ask_fn=None):
+def step(st, fetch, now, rng, titles_fn=lambda s: [], holdings_fn=lambda e: {}, screener_fn=lambda n: [], inst_fn=lambda s: 0.0, person_news_fn=lambda q: [], insider_fn=lambda s: 0.0, ask_fn=None, actions_fn=None):
     """One 5-minute heartbeat. `fetch(sym, period)` returns [(close, volume)]."""
     if st["dead"]: return st
     ts = now.isoformat(timespec="minutes")
     today = now.date().isoformat()
     merge_topic_watch(st)
-    raw_fetch, paused_events = fetch, []
+    raw_fetch, paused_events, used_cache = fetch, [], set()
     hist_cache = st.get("price_history")
     if not isinstance(hist_cache, dict) or hist_cache.get("date") != today or not isinstance(hist_cache.get("rows"), dict):
         hist_cache = {"date": today, "rows": {}}
@@ -300,6 +399,7 @@ def step(st, fetch, now, rng, titles_fn=lambda s: [], holdings_fn=lambda e: {}, 
             except (TypeError, ValueError):
                 rows = []
             if rows:
+                used_cache.add(sym)
                 quote = _raw(sym, "quote")
                 if not quote: raise RuntimeError("no latest price")
                 fresh = D.with_latest(rows, float(quote[-1][0]))
@@ -336,6 +436,13 @@ def step(st, fetch, now, rng, titles_fn=lambda s: [], holdings_fn=lambda e: {}, 
         err(st, ts, "stock discovery", e)
     for sym in list(dict.fromkeys(paused_events))[:5]:
         err(st, ts, "price data", f"{sym}: paused for {C.DATA_PAUSE_MINUTES} min after repeated failures")
+    if actions_fn:
+        CORP.update_actions(st, now, actions_fn, lambda where, msg: err(st, ts, where, msg))
+    split_syms = CORP.apply_pending(st, now, lambda msg: log(st, msg))
+    for s in split_syms:
+        if s in used_cache:                  # cached bars were pre-split: reload them next heartbeat
+            live.pop(s, None)
+            hist_rows.pop(s, None)
     D.prune_quotes(st, set(live))
     climate = A.money_climate(live)
     st["climate"] = climate
@@ -364,9 +471,18 @@ def step(st, fetch, now, rng, titles_fn=lambda s: [], holdings_fn=lambda e: {}, 
                 L.update(st, feats, pnl > 0, "real", pnl / (p["qty"] * p["entry"]))
                 record_close(st, sym, pnl, ts, closed, why)
                 T.score(st, closed.get("votes"), pnl > 0)
-                notify(f"Sold {sym} ({why}) {'gain' if pnl > 0 else 'loss'} ${pnl:,.2f}")
+                _notify_for(st, f"Sold {sym} ({why}) {'gain' if pnl > 0 else 'loss'} ${pnl:,.2f}", now=now)
     manage_shadows(st, live, now)
-    J.update(st, {s: h[-1][0] for s, h in live.items() if h}, now)
+    past = {s: h[-1][0] for s, h in live.items() if h}
+    due = [s for s in J.due_symbols(st, now)
+           if s not in live and D.valid_symbol(s) and not D.symbol_paused(st, s, now) and not D.symbol_missing(st, s, now)]
+    if due:
+        more, _ = fetch_many(fetch, due, "quote")       # score stocks that left the watchlist
+        for s, rows in more.items():
+            if rows:
+                try: past[s] = rows[-1][0]
+                except (TypeError, IndexError): pass
+    J.update(st, past, now)
     if ask_fn:
         for job in (LLM.lessons, LLM.ideas, LLM.discover_people, LLM.proposals):
             try: job(st, ask_fn, now)
@@ -381,7 +497,7 @@ def step(st, fetch, now, rng, titles_fn=lambda s: [], holdings_fn=lambda e: {}, 
     if loss_hit: log(st, f"{ts} daily loss limit reached: no new buys until tomorrow (New York time)")
     if eq <= 0:
         st["dead"] = True; st["positions"] = {}; st["cash"] = 0; st["updated"] = ts
-        notify("Roman has died. Account hit zero. He will not come back.", important=True)
+        _notify_for(st, "Roman has died. Account hit zero. He will not come back.", important=True, now=now)
         return st
     # entries: the whole universe plus everything Roman found himself
     candidates = [s for s in list(UNIVERSE) + [w for w in st["watch"] if w not in UNIVERSE] if s in live]
@@ -483,7 +599,7 @@ def step(st, fetch, now, rng, titles_fn=lambda s: [], holdings_fn=lambda e: {}, 
         if meeting:
             st["positions"][sym]["votes"] = meeting["votes"]; T.post(st, ts, meeting, "BOUGHT")
         log(st, f"{ts} weighted coin ({pt:.0%} heads) HEADS: BUY {sym} @ {price:.2f} ({c2['note']}) | {XT.levels_text(pl)} :: {boss['text']}")
-        notify(f"Bought {sym} at {price:.2f}. Stop {pl['sl']:.4g}, target {pl['tp']:.4g}")
+        _notify_for(st, f"Bought {sym} at {price:.2f}. Stop {pl['sl']:.4g}, target {pl['tp']:.4g}", now=now)
     # one-trade-a-day rule: no buy yet today (New York day) by noon -> take the best available trade (small, no coin flip)
     daily_block = ""
     bought_today = any(t["side"] == "BUY" and to_et(t["t"]).date().isoformat() == et_day for t in st["trades"])
@@ -508,7 +624,7 @@ def step(st, fetch, now, rng, titles_fn=lambda s: [], holdings_fn=lambda e: {}, 
             if m:
                 st["positions"][c["sym"]]["votes"] = m["votes"]; T.post(st, ts, m, "BOUGHT (daily trade)")
             log(st, f"{ts} DAILY TRADE (no coin flip): BUY {c['sym']} @ {c['price']:.2f}, {'quarter' if calm < 1 else 'half'} size, best of {len(pool)} options (safety score {c['soft']}/5). {XT.levels_text(pl)}. {c['r1']['note']} | {c['r2']['note']}")
-            notify(f"Bought {c['sym']} at {c['price']:.2f} (daily trade). Stop {pl['sl']:.4g}, target {pl['tp']:.4g}", important=True)
+            _notify_for(st, f"Bought {c['sym']} at {c['price']:.2f} (daily trade). Stop {pl['sl']:.4g}, target {pl['tp']:.4g}", important=True, now=now)
             done = True; break
         if not done and not pool: daily_block = "nothing available passes the minimum safety rules"
     todays = [t for t in st["trades"] if t["side"] == "BUY" and to_et(t["t"]).date().isoformat() == et_day]
@@ -529,7 +645,7 @@ def step(st, fetch, now, rng, titles_fn=lambda s: [], holdings_fn=lambda e: {}, 
     st["trades"] = st["trades"][-C.TRADES_KEPT:]
     SC.record(st, round(A.equity(st), 2), now)
     st["scorecard"] = SC.summary(st)
-    J.weekly(st, notify, now)
+    J.weekly(st, lambda m, important=False: _notify_for(st, m, important, now), now)
     st["journal_summary"] = {"journal": J.summary(st), "ai": J.ai_summary(st)}
     curve = st["equity_curve"]
     if not curve or (now - dt.datetime.fromisoformat(curve[-1][0])).total_seconds() >= 840:
@@ -538,6 +654,9 @@ def step(st, fetch, now, rng, titles_fn=lambda s: [], holdings_fn=lambda e: {}, 
     st["exit_rules"] = {"profiles": C.EXIT_PROFILES, "explore": {"sl_scale": C.EXPLORE_SL_SCALE, "rr": C.EXPLORE_RR}, "conviction": {"rr_bonus": C.CONVICTION_RR_BONUS},
                          "limits": {"max_positions": C.MAX_POSITIONS, "max_exposure": C.MAX_EXPOSURE, "max_theme_exposure": C.MAX_THEME_EXPOSURE, "max_theme_risk": C.MAX_THEME_RISK},
                          "themes": RK.usage(st)}
+    _alert_ai(st, now)
+    st["breaker_status"] = D.breaker_status(st, now)
+    st["alert_channels"] = alert_channels()
     st["updated"] = ts
     return st
 
@@ -554,7 +673,7 @@ def check_release(st, path=None):
         st["seen_release"] = newest["version"]; return
     if newest["version"] != st["seen_release"]:
         st["seen_release"] = newest["version"]
-        notify(f"Update installed ({newest['version']}): {newest.get('notes', '')}", important=True)
+        _notify_for(st, f"Update installed ({newest['version']}): {newest.get('notes', '')}", important=True)
 
 def main():
     now = dt.datetime.now(dt.timezone.utc).replace(tzinfo=None)
@@ -563,7 +682,7 @@ def main():
     today = now.date().isoformat()
     G.update_earnings(st, list(st.get("positions", {})) + list(all_symbols()), today)
     price_fetch = D.fetcher(st, now)
-    st = step(st, price_fetch, now, random.Random(), D.news, D.holdings, D.screener, D.institutional_change, D.person_news, D.insider_net, LLM.ask)
+    st = step(st, price_fetch, now, random.Random(), D.news, D.holdings, D.screener, D.institutional_change, D.person_news, D.insider_net, LLM.ask, actions_fn=D.actions)
     tok = os.environ.get("TELEGRAM_BOT_TOKEN")
     if not tok: print("TELEGRAM: no bot token found (secret TELEGRAM_BOT_TOKEN missing or not passed in roman.yml)")
     if tok:
@@ -577,12 +696,15 @@ def main():
         st["exit_rules"]["themes"] = RK.usage(st)      # Telegram controls may have closed positions above
     from . import filings as F
     F.update(st, all_symbols(), now)
-    F.record_and_alert(st, now, notify)
+    F.record_and_alert(st, now, lambda m, important=False: _notify_for(st, m, important, now))
     try: G.scoreboard(st, price_fetch("SPY", "quote")[-1][0], today)
     except Exception as e: print("scoreboard failed", e)
     _alert_breaker(st, now)          # catch a trip or clear caused by the extra quote fetches after step()
+    _alert_ai(st, now)               # catch an AI outage or recovery caused by Telegram calls after step()
     st["scorecard"] = SC.summary(st)
     st["journal_summary"] = {"journal": J.summary(st), "ai": J.ai_summary(st)}
+    st["breaker_status"] = D.breaker_status(st, now)
+    st["alert_channels"] = alert_channels()
     st["brain_status"] = LLM.status(st)
     st["data_health"] = dict(D.STATS)
     check_account(st, now.isoformat(timespec="minutes"))

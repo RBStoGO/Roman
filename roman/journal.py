@@ -19,6 +19,7 @@ NY = ZoneInfo("America/New_York")
 HORIZON_DAYS = 5        # what the stock did "next" is measured 5 calendar days later
 MAX_JOURNAL = 250       # recent rejected buys kept
 MAX_AI = 250            # recent AI verdicts kept
+MODEL_MIN_CALLS = 5     # rows with fewer scored calls than this are marked as too small to trust
 REPORT_HOUR_NY = 9      # weekly report goes out after 9am New York time on Monday (or the next run after that)
 
 REASON_LABELS = {
@@ -128,6 +129,7 @@ def record_ai(st, sym, price, action, confidence, reason="", now=None, provider=
            "why": str(reason or "")[:180], "provider": provider, "model": model,
            "due": _due(now_u), "done": False, "ret": None, "ok": None}
     calls.append(rec)
+    _fold_models(st)                # save scored verdicts in the lifetime totals before old rows are trimmed
     del calls[:-MAX_AI]
     return rec
 
@@ -139,6 +141,32 @@ def bought(st, sym, now=None):
     if isinstance(journal, list):
         st["journal"] = [e for e in journal
                          if not (isinstance(e, dict) and e.get("sym") == sym and _entry_day(e.get("t")) == day)]
+
+
+def due_symbols(st, now=None, limit=20):
+    """Symbols with an open journal entry or AI verdict whose 5-day check is due. Used to fetch prices
+    for stocks that are no longer on the watchlist."""
+    now_n = _utc(now).replace(tzinfo=None)
+    out = []
+    for key in ("journal", "ai_calls"):
+        rows = st.get(key)
+        if not isinstance(rows, list):
+            continue
+        for e in rows:
+            if not isinstance(e, dict) or e.get("done"):
+                continue
+            due = _parse(e.get("due"))
+            if due is None or now_n < due:
+                continue
+            sym, px0 = e.get("sym"), e.get("px")
+            if not isinstance(sym, str) or not sym or sym in out:
+                continue
+            if not (_num(px0) and px0 > 0):
+                continue
+            out.append(sym)
+            if limit and len(out) >= limit:
+                return out
+    return out
 
 
 def update(st, prices, now=None):
@@ -166,6 +194,7 @@ def update(st, prices, now=None):
             if key == "ai_calls":
                 e["ok"] = bool(ret > 0) if e.get("act") == "buy" else bool(ret <= 0)
             filled += 1
+    _fold_models(st)
     return filled
 
 
@@ -192,56 +221,112 @@ def _ai_source(rec):
     return p, m
 
 
+def _ledger(st):
+    """Lifetime per-model totals, kept in st["lifetime"]["by_model"] outside the trimmed lists."""
+    lt = st.get("lifetime")
+    if not isinstance(lt, dict):
+        lt = {}
+        st["lifetime"] = lt
+    box = lt.get("by_model")
+    if not isinstance(box, dict):
+        box = {}
+        lt["by_model"] = box
+    return box
+
+
+def _ledger_group(box, p, m):
+    key = f"{p or ''}|{m or ''}"
+    g = box.get(key)
+    if not isinstance(g, dict):
+        g = {"provider": p, "model": m, "n": 0, "correct": 0, "ret_sum": 0.0, "ret_n": 0,
+             "trades": 0, "wins": 0, "pnl": 0.0, "trade_ret_sum": 0.0, "trade_ret_n": 0}
+        box[key] = g
+    return g
+
+
+def _add_trade(box, t):
+    if not isinstance(t, dict) or t.get("model_counted") or t.get("side") != "SELL" or not _num(t.get("pnl")):
+        return False
+    p, m = _ai_source(t)
+    g = _ledger_group(box, p, m)
+    g["trades"] += 1
+    g["wins"] += int(t["pnl"] > 0)
+    g["pnl"] += t["pnl"]
+    if _num(t.get("ret")):
+        g["trade_ret_sum"] += t["ret"]
+        g["trade_ret_n"] += 1
+    t["model_counted"] = True
+    return True
+
+
+def note_trade(st, rec):
+    """Add one closed SELL trade to the lifetime per-model totals. Safe to call more than once."""
+    if not isinstance(st, dict) or not isinstance(rec, dict):
+        return False
+    return _add_trade(_ledger(st), rec)
+
+
+def _fold_models(st):
+    """Move any scored verdicts or closed trades not yet counted into the lifetime per-model totals.
+    Entries keep a model_counted flag so the same record is never counted twice."""
+    box = _ledger(st)
+    raw = st.get("ai_calls")
+    if isinstance(raw, list):
+        for c in raw:
+            if not isinstance(c, dict) or c.get("model_counted"):
+                continue
+            if not (c.get("done") is True and isinstance(c.get("ok"), bool) and _num(c.get("conf"))):
+                continue
+            p, m = _ai_source(c)
+            g = _ledger_group(box, p, m)
+            g["n"] += 1
+            g["correct"] += int(c["ok"])
+            if _num(c.get("ret")):
+                g["ret_sum"] += c["ret"]
+                g["ret_n"] += 1
+            c["model_counted"] = True
+    trades = st.get("trades")
+    if isinstance(trades, list):
+        for t in trades:
+            _add_trade(box, t)
+    return box
+
+
 def ai_summary(st):
     """Score the AI's calls against what the stock did 5 days later: right/wrong, confidence, and gaps by confidence band.
-    by_model groups scored verdicts and closed trades by the AI provider/model: accuracy, average 5-day move,
-    win rate, average trade return and P/L. Old records with no saved provider/model go in an unknown group."""
+    by_model shows lifetime totals by AI provider/model from st["lifetime"]["by_model"], so rows stay complete after
+    the recent ai_calls and trades lists are trimmed. Rows with fewer than MODEL_MIN_CALLS scored verdicts are
+    marked low_sample. Old records with no saved provider/model go in an unknown group."""
+    box = _fold_models(st)
     raw = st.get("ai_calls")
     calls = [c for c in raw if isinstance(c, dict) and c.get("done") is True
              and isinstance(c.get("ok"), bool) and _num(c.get("conf"))] if isinstance(raw, list) else []
     out = {"total": len(calls), "correct": 0, "accuracy": None, "avg_confidence": None, "gap": None,
            "buy": {"n": 0, "correct": 0, "avg_ret": None}, "skip": {"n": 0, "correct": 0, "avg_ret": None},
-           "high": {"n": 0, "correct": 0, "accuracy": None}, "bands": [], "by_model": []}
-    groups = {}
-
-    def group(p, m):
-        key = (p, m)
-        g = groups.get(key)
-        if g is None:
-            g = {"provider": p, "model": m, "label": f"{p}/{m}" if p and m else (p or m or "unknown"),
-                 "n": 0, "correct": 0, "_ret_sum": 0.0, "_ret_n": 0,
-                 "trades": 0, "wins": 0, "pnl": 0.0, "_trade_ret_sum": 0.0, "_trade_ret_n": 0}
-            groups[key] = g
-        return g
-
-    for c in calls:
-        g = group(*_ai_source(c))
-        g["n"] += 1
-        g["correct"] += int(c["ok"])
-        if _num(c.get("ret")):
-            g["_ret_sum"] += c["ret"]
-            g["_ret_n"] += 1
-    trades = st.get("trades") if isinstance(st.get("trades"), list) else []
-    for t in trades:
-        if not isinstance(t, dict) or t.get("side") != "SELL" or not _num(t.get("pnl")):
-            continue
-        g = group(*_ai_source(t))
-        g["trades"] += 1
-        g["wins"] += int(t["pnl"] > 0)
-        g["pnl"] += t["pnl"]
-        if _num(t.get("ret")):
-            g["_trade_ret_sum"] += t["ret"]
-            g["_trade_ret_n"] += 1
+           "high": {"n": 0, "correct": 0, "accuracy": None}, "bands": [], "by_model": [],
+           "min_calls": MODEL_MIN_CALLS}
     rows = []
-    for g in groups.values():
-        g["accuracy"] = _r(g["correct"] / g["n"]) if g["n"] else None
-        g["avg_ret"] = _r(g["_ret_sum"] / g["_ret_n"]) if g["_ret_n"] else None
-        g["win_rate"] = _r(g["wins"] / g["trades"]) if g["trades"] else None
-        g["avg_trade_ret"] = _r(g["_trade_ret_sum"] / g["_trade_ret_n"]) if g["_trade_ret_n"] else None
-        g["pnl"] = round(g["pnl"], 2)
-        for k in ("_ret_sum", "_ret_n", "_trade_ret_sum", "_trade_ret_n"):
-            del g[k]
-        rows.append(g)
+    for g in box.values():
+        if not isinstance(g, dict):
+            continue
+        p, m = _ai_source(g)
+        n = int(g.get("n")) if _num(g.get("n")) and g.get("n") > 0 else 0
+        correct = int(g.get("correct")) if _num(g.get("correct")) and g.get("correct") > 0 else 0
+        ret_sum = g.get("ret_sum") if _num(g.get("ret_sum")) else 0.0
+        ret_n = int(g.get("ret_n")) if _num(g.get("ret_n")) and g.get("ret_n") > 0 else 0
+        trades_n = int(g.get("trades")) if _num(g.get("trades")) and g.get("trades") > 0 else 0
+        wins = int(g.get("wins")) if _num(g.get("wins")) and g.get("wins") > 0 else 0
+        pnl = g.get("pnl") if _num(g.get("pnl")) else 0.0
+        trade_ret_sum = g.get("trade_ret_sum") if _num(g.get("trade_ret_sum")) else 0.0
+        trade_ret_n = int(g.get("trade_ret_n")) if _num(g.get("trade_ret_n")) and g.get("trade_ret_n") > 0 else 0
+        low = n < MODEL_MIN_CALLS
+        rows.append({"provider": p, "model": m,
+                     "label": f"{p}/{m}" if p and m else (p or m or "unknown"),
+                     "n": n, "correct": correct, "accuracy": _r(correct / n) if n else None,
+                     "avg_ret": _r(ret_sum / ret_n) if ret_n else None,
+                     "trades": trades_n, "wins": wins, "win_rate": _r(wins / trades_n) if trades_n else None,
+                     "avg_trade_ret": _r(trade_ret_sum / trade_ret_n) if trade_ret_n else None,
+                     "pnl": round(pnl, 2), "low_sample": low, "trusted": not low})
     rows.sort(key=lambda g: (-g["n"], -g["trades"], -(g["accuracy"] if g["accuracy"] is not None else -1), g["label"]))
     out["by_model"] = rows
     if not calls:

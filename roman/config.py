@@ -81,6 +81,8 @@ DATA_FAIL_LIMIT = 3         # consecutive failures before a pause
 DATA_PAUSE_MINUTES = 60     # how long a failing symbol or data source rests
 DATA_BREAKER_FAILURES = 6      # price fetches in a row that all fail before new trades pause
 DATA_BREAKER_PAUSE_MINUTES = 60  # new trades pause at least this long, and never before failing sources resume
+DATA_BREAKER_HISTORY_KEPT = 5     # recent circuit breaker outages shown on the dashboard
+ALERT_LOG_KEPT = 25               # recent alert delivery records kept for the dashboard
 MISSING_SYMBOL_RECHECK_HOURS = 24  # re-check a ticker that returned "not found" after this many hours
 PRICE_HISTORY_KEEP = 140       # daily price bars saved per ticker (enough for 120-130 day live checks)
 

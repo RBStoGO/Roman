@@ -60,9 +60,14 @@ def check(st):
         lt = None
 
     closed = wins = pnl = win_sum = loss_sum = None
+    dividends = 0.0
     if lt is not None:
         closed, wins = lt.get("closed", 0), lt.get("wins", 0)
         pnl, win_sum, loss_sum = lt.get("pnl", 0.0), lt.get("win_sum", 0.0), lt.get("loss_sum", 0.0)
+        dividends = lt.get("dividends", 0.0)
+        if not _num(dividends) or dividends < 0:
+            add("lifetime dividends is missing or not a number of zero or more")
+            dividends = 0.0
         for label, val in (("closed", closed), ("wins", wins)):
             if not _whole(val) or val < 0:
                 add(f"lifetime {label} is not a whole number of zero or more")
@@ -128,9 +133,9 @@ def check(st):
             open_cost += qty * entry * (1 + C.FEE)
 
     if pos_ok and _num(cash) and _num(start) and _num(pnl) and _whole(closed) and closed >= 0:
-        expected = start + pnl - open_cost
+        expected = start + pnl + dividends - open_cost
         if abs(cash - expected) > _tol(int(closed)):
-            add(f"cash {_money(cash)} does not match start cash plus lifetime pnl minus open position cost ({_money(expected)})")
+            add(f"cash {_money(cash)} does not match start cash plus lifetime pnl plus dividends minus open position cost ({_money(expected)})")
 
     buys = sells = 0
     sell_pnls = []
