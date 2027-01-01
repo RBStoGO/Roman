@@ -12,7 +12,7 @@ POSITION_PCT = 0.10      # each trade uses at most 10% of equity
 STOP_LOSS = 0.08         # old fixed fallback: only used if a trade has no planned levels (e.g. a trade saved by an old version)
 TAKE_PROFIT = 0.16
 MAX_HOLD_DAYS = 20
-MAX_POSITIONS = 8
+MAX_POSITIONS = 12       # more open trades at once, while theme and exposure caps still apply
 FEE = 0.001              # 0.1% pretend trading cost
 COOLDOWN_DAYS = 3        # after a stop loss, leave that stock alone this many days (no revenge buying)
 BACKTEST_FLIPS = 2       # past-trade coin-flip trials that must ALL win
@@ -65,7 +65,7 @@ AI_BAD_JSON_REST_MINUTES = 30  # how long a provider/model pair rests after repe
 # --- financial stability rules (the "weighted coin" and risk limits)
 TAKE_PROB_MIN = 0.60      # a trade that passed every check is taken with at least this chance (heads)...
 TAKE_PROB_MAX = 0.95      # ...and up to this chance when Roman's own track record says these reasons win
-MAX_EXPOSURE = 0.60       # never more than 60% of the account invested at once
+MAX_EXPOSURE = 0.75       # never more than 75% of the account invested at once
 MAX_THEME_EXPOSURE = 0.25 # shared risk: at most 25% of the account in one sector or theme (linked trades count together)
 MAX_THEME_RISK = 0.04     # shared risk: at most 4% of the account at risk (entry to stop) in one sector or theme
 DAILY_LOSS_LIMIT = 0.03   # lose 3% in a New York day -> no new buys until tomorrow
@@ -92,12 +92,13 @@ PRICE_HISTORY_KEEP = 140       # daily price bars saved per ticker (enough for 1
 # sl_min / sl_max keep the stop sensible. be_r: once the trade is up that many times its risk, the stop moves up to break-even
 # (None = never; crypto whips around too much for that, so it keeps its original stop).
 EXIT_PROFILES = {
-    "stock":  {"sl_dm": 3.5, "rr": 2.0, "sl_min": 0.03,  "sl_max": 0.12, "be_r": 1.0},
-    "crypto": {"sl_dm": 4.0, "rr": 1.8, "sl_min": 0.06,  "sl_max": 0.18, "be_r": None},
-    "future": {"sl_dm": 3.0, "rr": 2.0, "sl_min": 0.015, "sl_max": 0.08, "be_r": 1.0},
+    "stock":  {"sl_dm": 3.5, "rr": 2.0, "sl_min": 0.03,  "sl_max": 0.12, "be_r": 1.0, "trail_dm": 2.0},
+    "crypto": {"sl_dm": 4.0, "rr": 1.8, "sl_min": 0.06,  "sl_max": 0.18, "be_r": None, "trail_dm": 2.5},
+    "future": {"sl_dm": 3.0, "rr": 2.0, "sl_min": 0.015, "sl_max": 0.08, "be_r": 1.0, "trail_dm": 2.0},
 }
 DM_DAYS = 14               # how many days make up the "typical daily move"
 EXPLORE_SL_SCALE = 0.85    # daily no-coin-flip trades have less research behind them: tighter stop...
 EXPLORE_RR = 1.5           # ...and a nearer target (take the money sooner)
 CONVICTION_SCORE = 0.60    # a trade whose reasons have won this often for Roman (or with a whale buying) gets...
 CONVICTION_RR_BONUS = 0.5  # ...a target this much further away (let the good ones run)
+TRAIL_BEFORE_TARGET_R = 0.5  # trailing stop starts this many R before the target, so a reversal still keeps profit

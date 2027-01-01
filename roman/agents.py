@@ -101,7 +101,7 @@ def checker_risk(state, sym, price, size_mult=1.0, now=None, plan=None):
     if eq < state["peak"] * C.DD_BRAKE: size_mult *= 0.5                # 10% below his best: half-size until he recovers
     spend = eq * C.POSITION_PCT * size_mult
     invested = sum(p["qty"] * p["last"] for p in state["positions"].values())
-    if eq > 0 and (invested + spend) / eq > C.MAX_EXPOSURE: return {"agent": "C2 risk", "ok": False, "note": "exposure cap (60% invested)"}
+    if eq > 0 and (invested + spend) / eq > C.MAX_EXPOSURE: return {"agent": "C2 risk", "ok": False, "note": f"exposure cap ({C.MAX_EXPOSURE:.0%} invested)"}
     theme = RK.theme_of(state, sym)
     why = RK.check_limits(state, sym, price, spend, plan)
     if why: return {"agent": "C2 risk", "ok": False, "note": why, "theme": theme}

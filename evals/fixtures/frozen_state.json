@@ -260,6 +260,7 @@
   },
   "dividends": [],
   "ai_alert": {},
+  "bot_username": null,
   "seen_release": null,
   "daily": {},
   "scorecard": {
@@ -485,21 +486,24 @@
         "rr": 2.0,
         "sl_min": 0.03,
         "sl_max": 0.12,
-        "be_r": 1.0
+        "be_r": 1.0,
+        "trail_dm": 2.0
       },
       "crypto": {
         "sl_dm": 4.0,
         "rr": 1.8,
         "sl_min": 0.06,
         "sl_max": 0.18,
-        "be_r": null
+        "be_r": null,
+        "trail_dm": 2.5
       },
       "future": {
         "sl_dm": 3.0,
         "rr": 2.0,
         "sl_min": 0.015,
         "sl_max": 0.08,
-        "be_r": 1.0
+        "be_r": 1.0,
+        "trail_dm": 2.0
       }
     },
     "explore": {
@@ -510,8 +514,8 @@
       "rr_bonus": 0.5
     },
     "limits": {
-      "max_positions": 8,
-      "max_exposure": 0.6,
+      "max_positions": 12,
+      "max_exposure": 0.75,
       "max_theme_exposure": 0.25,
       "max_theme_risk": 0.04
     },

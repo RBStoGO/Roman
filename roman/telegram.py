@@ -4,6 +4,16 @@ http = requests
 def call(token, method, **kw):
     return http.post(f"https://api.telegram.org/bot{token}/{method}", json=kw, timeout=25).json()
 
+def get_username(token):
+    """Bot username for one-tap Telegram links on the dashboard. Returns None if Telegram cannot answer."""
+    try: res = call(token, "getMe")
+    except Exception as e:
+        print("TELEGRAM getMe failed:", e); return None
+    if isinstance(res, dict) and res.get("ok"):
+        u = (res.get("result") or {}).get("username") if isinstance(res.get("result"), dict) else None
+        return str(u)[:64] if u else None
+    return None
+
 def send(token, chat_id, text, reply_markup=None):
     """Returns True only when Telegram accepted the message (so alerts can retry after a failure)."""
     kw = {"chat_id": chat_id, "text": str(text)[:3900]}

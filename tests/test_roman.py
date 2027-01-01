@@ -565,7 +565,7 @@ def test_bad_history_with_a_stock_means_smaller_bets():
 
 def test_risk_limits_exposure_drawdown_and_volatility():
     st = run.new_state()
-    A.trader_buy(st, "X", 100, 55000, "t")                        # 55% invested
+    A.trader_buy(st, "X", 100, 70000, "t")                        # 70% invested: a new 10% trade would pass the 75% cap
     assert not A.checker_risk(st, "Y", 100)["ok"] and "exposure" in A.checker_risk(st, "Y", 100)["note"]
     st = run.new_state(); full = A.checker_risk(st, "Y", 100)["spend"]
     st["peak"] = C.START_CASH * 1.2                                # 17% below best
@@ -1500,7 +1500,8 @@ def test_telegram_buttons_pause_close_and_only_owner_can_use_them():
     sent = [kw for name, kw in calls if name == "sendMessage"]
     answered = [kw for name, kw in calls if name == "answerCallbackQuery"]
     assert st["tg_offset"] == 7
-    assert sent[0]["chat_id"] == "111" and "reply_markup" in sent[0] and len(sent[0]["reply_markup"]["inline_keyboard"]) == 3
+    assert sent[0]["chat_id"] == "111" and "reply_markup" in sent[0] and len(sent[0]["reply_markup"]["inline_keyboard"]) == 4
+    assert any(b.get("callback_data") == "close:AAA" for row in sent[0]["reply_markup"]["inline_keyboard"] for b in row)
     assert st["paused"] is True
     assert any(a["callback_query_id"] == "cb1" and "paused" in a["text"].lower() for a in answered)
     assert any(k["chat_id"] == "111" and "paused" in k["text"].lower() for k in sent[1:])

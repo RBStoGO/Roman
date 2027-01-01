@@ -17,7 +17,7 @@ def new_state():
             "signals": {}, "quant": {}, "ideas": [], "ideas_date": None, "heavy_at": None, "people_extra": {}, "people_date": None,
             "lifetime": {"since": None, "closed": 0, "wins": 0, "pnl": 0.0, "win_sum": 0.0, "loss_sum": 0.0, "dividends": 0.0, "by_sym": {}, "exits": {}, "by_model": {}}, "equity_daily": [], "day_start": {},
             "topic_watch": {}, "topics": [], "topics_date": None, "proposals": [], "proposals_date": None, "proposal_seq": 0,
-            "desk": {"record": {}, "talk": []}, "errors": [], "data_health": {}, "alerts": [], "alert_channels": {}, "data_guard": {"sources": {}, "symbols": {}, "quotes": {}, "breaker": {}, "breaker_alert": {}, "breaker_history": []}, "price_history": {"date": None, "rows": {}}, "corporate": {"events": {}, "checked": {}}, "dividends": [], "ai_alert": {}, "seen_release": None, "daily": {}, "scorecard": {}, "journal": [], "ai_calls": [], "weekly": {}, "journal_summary": {}, "paused": False, "paused_at": None, "exit_rules": {}, "audit": {}}
+            "desk": {"record": {}, "talk": []}, "errors": [], "data_health": {}, "alerts": [], "alert_channels": {}, "data_guard": {"sources": {}, "symbols": {}, "quotes": {}, "breaker": {}, "breaker_alert": {}, "breaker_history": []}, "price_history": {"date": None, "rows": {}}, "corporate": {"events": {}, "checked": {}}, "dividends": [], "ai_alert": {}, "bot_username": None, "seen_release": None, "daily": {}, "scorecard": {}, "journal": [], "ai_calls": [], "weekly": {}, "journal_summary": {}, "paused": False, "paused_at": None, "exit_rules": {}, "audit": {}}
 
 def load():
     """A missing file = first ever run (start fresh). A file that exists but can't be read is NEVER replaced
@@ -326,9 +326,10 @@ def record_close(st, sym, pnl, ts, p=None, why=None):
     else: lt["loss_sum"] = round(lt.setdefault("loss_sum", 0.0) + pnl, 2)
     if p and p.get("kind") and why:
         e = lt.setdefault("exits", {}).setdefault(f"{p['kind']}|{p.get('style', 'standard')}",
-                                                   {"n": 0, "w": 0, "pnl": 0.0, "stop": 0, "be": 0, "tp": 0, "time": 0})
+                                                   {"n": 0, "w": 0, "pnl": 0.0, "stop": 0, "be": 0, "trail": 0, "tp": 0, "time": 0})
         e["n"] += 1; e["w"] += int(pnl > 0); e["pnl"] = round(e["pnl"] + pnl, 2)
-        e["stop" if why == "stop loss" else "be" if why == "breakeven stop" else "tp" if why == "take profit" else "time"] += 1
+        key = {"stop loss": "stop", "breakeven stop": "be", "trailing stop": "trail", "take profit": "tp"}.get(why, "time")
+        e[key] = e.get(key, 0) + 1
     b = lt["by_sym"].setdefault(sym, {"n": 0, "w": 0, "pnl": 0.0})
     b["n"] += 1; b["w"] += int(pnl > 0); b["pnl"] = round(b["pnl"] + pnl, 2)
 
@@ -692,6 +693,8 @@ def main():
         def on_button(data):
             return CTL.apply(st, data, now)
         TG.poll(st, tok, os.environ.get("TELEGRAM_CHAT_ID", ""), on_message, on_button)
+        uname = TG.get_username(tok)
+        if uname: st["bot_username"] = uname
     if isinstance(st.get("exit_rules"), dict):
         st["exit_rules"]["themes"] = RK.usage(st)      # Telegram controls may have closed positions above
     from . import filings as F

@@ -1,19 +1,24 @@
-"""Owner controls from Telegram: pause or resume buying, send the weekly report on demand, close all open
-positions, and a button menu.
+"""Owner controls from Telegram: pause or resume buying, send the weekly report on demand, close one or all open
+positions at any time (in profit or loss, before any stop or target), and a button menu.
 
 Only the owner's Telegram chat can use these (`telegram.poll` checks the chat id before calling these
 functions). Normal chat messages and the AI can never use them: only these exact commands and buttons do.
 The controls change Roman's paper account and his `paused` switch; they never touch real money.
 """
 import datetime as dt, re
-from . import agents as A, journal as J, learn as L, traders as T
+from . import agents as A, config as C, journal as J, learn as L, traders as T
 
 PAUSE_PHRASES = {"pause", "pause buying", "pause buys", "pause trading", "stop buying", "stop buys", "halt buying",
                  "no new buys"}
 RESUME_PHRASES = {"resume", "resume buying", "resume buys", "resume trading", "unpause", "unpause buying",
                   "start buying", "continue buying", "buy again"}
 CLOSE_PHRASES = {"close all", "close all positions", "close everything", "close every position", "sell all",
-                 "sell everything", "sell all positions", "flatten", "exit all", "closeall", "close positions"}
+                 "sell everything", "sell all positions", "flatten", "exit all", "closeall", "close positions",
+                 "cancel all", "cancel all orders", "cancel all trades", "cancel everything", "cancel every order",
+                 "cancel every trade"}
+CLOSE_WORDS = {"close", "sell", "exit", "cancel"}
+CLOSE_FILLERS = {"the", "my", "a", "an", "position", "positions", "trade", "trades", "order", "orders", "buy",
+                "stock", "stocks", "in", "on", "now", "please"}
 MENU_PHRASES = {"menu", "buttons", "controls", "control menu", "pause button", "show buttons", "show menu",
                 "start", "help"}
 STATUS_PHRASES = {"status", "control status"}
@@ -41,7 +46,8 @@ def _norm(text):
 
 
 def parse_command(text):
-    """Return pause / resume / close_all / menu / status for a control command, else None."""
+    """Return pause / resume / close_all / close:SYMBOL / menu / status / report for a control command, else None.
+    close:SYMBOL closes one open trade now, even in loss or before its stop or target."""
     t = _norm(text)
     if t in PAUSE_PHRASES:
         return "pause"
@@ -55,6 +61,35 @@ def parse_command(text):
         return "status"
     if t in REPORT_PHRASES:
         return "report"
+    words = t.split()
+    if words and words[0] in CLOSE_WORDS:
+        rest = list(words[1:])
+        while rest and rest[0] in CLOSE_FILLERS:
+            rest.pop(0)
+        while rest and rest[-1] in CLOSE_FILLERS:
+            rest.pop()
+        if rest:
+            return "close:" + " ".join(rest)
+    return None
+
+
+def _symkey(sym):
+    return re.sub(r"[^a-z0-9]+", " ", str(sym or "").lower()).strip()
+
+
+def _find_position(st, token):
+    """Match a typed or button symbol (nvda, XRP-USD, xrp usd) to an open position key."""
+    positions = st.get("positions") or {}
+    want = _symkey(token)
+    if not want:
+        return None
+    for sym in positions:
+        if _symkey(sym) == want:
+            return sym
+    compact = want.replace(" ", "")
+    for sym in positions:
+        if _symkey(sym).replace(" ", "") == compact:
+            return sym
     return None
 
 
@@ -80,7 +115,8 @@ def status_text(st):
     line = "Buying is PAUSED." if paused else "Buying is ON."
     if paused and st.get("paused_at"):
         line += f" Paused since {st['paused_at']} UTC."
-    return f"{line} Open positions: {len(pos)}. Account value {_money(eq)}. Send /menu for buttons."
+    return (f"{line} Open positions: {len(pos)} of {C.MAX_POSITIONS}. Account value {_money(eq)}. "
+            "Send /menu for buttons, /close SYMBOL to close one trade now, or /closeall to close all.")
 
 
 def menu(st):
@@ -92,12 +128,16 @@ def menu(st):
         status = f"Buying is PAUSED since {st['paused_at']} UTC."
     else:
         status = "Buying is PAUSED." if paused else "Buying is ON."
-    text = (f"Roman controls\n{status}\nOpen positions: {len(pos)} · account {_money(eq)}\n"
-            "Tap a button, or send /pause, /resume, /report, /closeall or /menu.")
-    keyboard = {"inline_keyboard": [
-        [{"text": "Pause buying", "callback_data": "pause"}, {"text": "Resume buying", "callback_data": "resume"}],
-        [{"text": "Weekly report", "callback_data": "report"}],
-        [{"text": "Close all positions", "callback_data": "close_all"}]]}
+    text = (f"Roman controls\n{status}\nOpen positions: {len(pos)} of {C.MAX_POSITIONS} · account {_money(eq)}\n"
+            "Tap a button, or send /pause, /resume, /report, /closeall, /close SYMBOL or /menu.\n"
+            "Close now sells at the last known price, even in loss or before the stop or target.")
+    rows = [[{"text": "Pause buying", "callback_data": "pause"}, {"text": "Resume buying", "callback_data": "resume"}],
+            [{"text": "Weekly report", "callback_data": "report"}],
+            [{"text": "Close all positions", "callback_data": "close_all"}]]
+    syms = [str(s) for s in pos][:C.MAX_POSITIONS]
+    for i in range(0, len(syms), 2):
+        rows.append([{"text": f"Close {s} now", "callback_data": f"close:{s}"} for s in syms[i:i + 2]])
+    keyboard = {"inline_keyboard": rows}
     return {"text": text, "reply_markup": keyboard}
 
 
@@ -117,6 +157,49 @@ def _record_manual_close(st, sym, pnl):
     b["pnl"] = round(b["pnl"] + pnl, 2)
 
 
+def _close_one(st, sym, ts):
+    """Close one open position at its last known price. No stop, target, time or profit check can block it."""
+    p = (st.get("positions") or {}).get(sym)
+    if not isinstance(p, dict):
+        return None
+    px = p.get("last") if isinstance(p.get("last"), (int, float)) and p.get("last") > 0 else p.get("entry")
+    if not isinstance(px, (int, float)) or isinstance(px, bool) or px <= 0:
+        return None
+    closed = dict(p)
+    pnl = A.trader_sell(st, sym, px, ts, "closed by owner")
+    cost = (closed.get("qty") or 0) * (closed.get("entry") or 0)
+    try:
+        L.update(st, closed.get("feats", []), pnl > 0, "real", pnl / cost if cost else 0.0)
+    except Exception:
+        pass
+    try:
+        T.score(st, closed.get("votes"), pnl > 0)
+    except Exception:
+        pass
+    _record_manual_close(st, sym, pnl)
+    return pnl, px
+
+
+def close_position(st, token, now=None):
+    """Owner closes one open trade now, at the last known price, whatever its profit or loss and before any stop/target."""
+    ts = _ts(now)
+    sym = _find_position(st, token)
+    if not sym:
+        held = ", ".join((st.get("positions") or {}).keys())
+        return f"No open position matches '{str(token or '').strip()}'. Open positions: {held or 'none'}."
+    res = _close_one(st, sym, ts)
+    if not res:
+        return f"Could not close {sym}: no current price."
+    pnl, px = res
+    state = "profit" if pnl > 0 else "loss" if pnl < 0 else "break-even"
+    note = (f"Closed {sym} at {_money(px)} (closed by owner) while in {state}, before any stop or target. "
+            f"Net {'gain' if pnl >= 0 else 'loss'} of {_money(abs(pnl))}.")
+    _log(st, f"{ts} Closed {sym} position from Telegram at {_money(px)}. Net {_money(pnl)}.")
+    if not st.get("paused"):
+        note += " Buying is still on."
+    return note
+
+
 def close_all(st, now=None):
     """Close every open position at its last known price and keep lifetime totals in step."""
     ts = _ts(now)
@@ -124,24 +207,11 @@ def close_all(st, now=None):
     if not positions:
         return "No open positions to close."
     closed_n, total, sold = 0, 0.0, []
-    for sym, p in list(positions.items()):
-        if not isinstance(p, dict):
+    for sym in list(positions):
+        res = _close_one(st, sym, ts)
+        if not res:
             continue
-        px = p.get("last") if isinstance(p.get("last"), (int, float)) and p.get("last") > 0 else p.get("entry")
-        if not isinstance(px, (int, float)) or px <= 0:
-            continue
-        closed = dict(p)
-        pnl = A.trader_sell(st, sym, px, ts, "closed by owner")
-        cost = (closed.get("qty") or 0) * (closed.get("entry") or 0)
-        try:
-            L.update(st, closed.get("feats", []), pnl > 0, "real", pnl / cost if cost else 0.0)
-        except Exception:
-            pass
-        try:
-            T.score(st, closed.get("votes"), pnl > 0)
-        except Exception:
-            pass
-        _record_manual_close(st, sym, pnl)
+        pnl, _px = res
         closed_n += 1
         total += pnl
         sold.append(sym)
@@ -181,6 +251,8 @@ def apply(st, action, now=None):
         return "Buying resumed. Roman can open new buys again."
     if action == "close_all":
         return close_all(st, now)
+    if isinstance(action, str) and action.startswith("close:"):
+        return close_position(st, action.split(":", 1)[1], now)
     return "Unknown control. Send /menu for buttons."
 
 

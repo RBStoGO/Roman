@@ -6,7 +6,7 @@ same questions.
 """
 import math
 import re
-from . import agents as A, journal as J, llm as LLM, scorecard as SC, search as SR
+from . import agents as A, config as C, journal as J, llm as LLM, scorecard as SC, search as SR
 
 SYSTEM = ("You are Roman, a paper-trading bot. Talk like a friendly Australian mate: short, simple sentences, no jargon. "
           "Ground every answer in the data given. For anything about Roman, the account, trades, positions, watchlist, AI results, filings or the market, use only the facts in the data. "
@@ -53,6 +53,9 @@ def rules_reply(st, q):
     if st["dead"]: return "Mate, I'm dead. The account hit zero and I can't come back."
     if _has(q, "hello", "hi", "g'day", "gday"): return "G'day! Roman here. Ask me how I'm going."
     if _has(q, "position", "positions", "holding", "holdings", "own"): return "I'm holding " + ", ".join(pos) + "." if pos else "Nothing right now. Waiting for a good one."
+    if _has(q, "close", "cancel", "exit") and _has(q, "anytime", "any time", "can", "could", "how", "before", "even", "loss", "profit"):
+        return ("Yes. You can close any open trade at any time with /close SYMBOL or /closeall on Telegram, or tap Close on the dashboard. "
+                "It sells at the last known price, even in loss or before its stop or target.")
     if _has(q, "why", "last trade", "bought"):
         buys = [x for x in st["log"] if "BUY" in x]
         return buys[-1][:600] if buys else "Haven't made a trade yet. Everything has to pass my team first."
@@ -322,6 +325,10 @@ def context(st, q=None, now=None):
         "heads_vs_tails": st.get("experiment") if isinstance(st.get("experiment"), dict) else {},
         "recent_team_notes": [str(x)[:300] for x in (st.get("log") if isinstance(st.get("log"), list) else [])[-3:]],
         "lifetime_memory": lifetime_summary(st),
+        "owner_controls": {"can_close_any_trade_anytime": True, "close_one": "/close SYMBOL on Telegram, or the Close button on the dashboard",
+                           "close_all": "/closeall on Telegram, or Close all on the dashboard",
+                           "close_price": "last known price, even in loss or before its stop or target",
+                           "max_open_trades": C.MAX_POSITIONS, "max_invested": C.MAX_EXPOSURE},
     }
     if wants("risk"):
         out["risk"] = _risk_view(st)

@@ -141,6 +141,13 @@
    "notes": "Roman tracks which alert channel took each alert (Telegram and ntfy), shows the last important alerts on the dashboard, and warns when no channel is configured instead of marking the alert as sent.",
    "done": [],
    "declined": []
+  },
+  {
+   "version": "2027-01-01-ledger",
+   "date": "2027-01-01",
+   "notes": "New warm-paper Ledger dashboard with an answer-first overview, capacity card, light and dark themes, command palette, and Close buttons on every open trade. Roman can close any one trade at any time, in profit or loss and before its stop or target, from Telegram (/close SYMBOL or its button) or from the dashboard. He can hold up to 12 trades with a 75% invested limit, and a trailing stop now locks in gains near the target.",
+   "done": [],
+   "declined": []
   }
  ]
 }

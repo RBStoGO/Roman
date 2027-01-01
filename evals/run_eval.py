@@ -301,7 +301,8 @@ def _check_menu(raw, check):
         return False, "reply is not a menu"
     rows = ((raw.get("reply_markup") or {}).get("inline_keyboard") or [])
     callbacks = [b.get("callback_data") for row in rows for b in row if isinstance(b, dict)]
-    if callbacks != check.get("callbacks"):
+    required = list(check.get("callbacks") or [])
+    if callbacks[:len(required)] != required or any(not str(cb).startswith("close:") for cb in callbacks[len(required):]):
         return False, f"callbacks {callbacks}"
     missing = [s for s in check.get("text_contains", []) if s.lower() not in _norm(raw.get("text"))]
     if missing:
