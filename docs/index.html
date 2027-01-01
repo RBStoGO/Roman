@@ -737,7 +737,7 @@ function renderQuant(){const q=S.quant||{},sg=S.signals||{},f=($("qf").value||""
     return`<tr class="row" data-s="${esc(s)}" tabindex="0"><td><b>${esc(s)}</b></td><td class="num ${cls(a.r20)}">${pct(a.r20,1)}</td><td class="num ${cls(a.r60)}">${pct(a.r60,1)}</td><td class="num">${(a.vol*100).toFixed(0)}%</td><td class="num ${a.rsi>70?"dn":a.rsi<30?"up":""}">${a.rsi}</td><td class="num ${cls(a.d50)}">${pct(a.d50,1)}</td><td class="num">${a.vx==null?"-":a.vx+"x"}</td><td>${gt}</td></tr>`}).join("");
   $("quant").querySelectorAll("th").forEach(th=>th.onclick=()=>{const k=th.dataset.k;qsort=qsort.k===k?{k,d:-qsort.d}:{k,d:-1};renderQuant()});$("quant").querySelectorAll("tr.row").forEach(r=>r.onclick=()=>{pickSym(r.dataset.s);scrollTo({top:0,behavior:"smooth"})})}
 $("qf").oninput=()=>S&&renderQuant();
-function renderPos(){const ps=Object.entries(S.positions),R=((S.exit_rules||{}).limits||{}),maxPos=R.max_positions||12;
+function renderPos(){const ps=Object.entries(S.positions),maxPos=capacityLimits(S).maxPositions;
   if($("posMeta"))$("posMeta").textContent=`${ps.length} of ${maxPos} slots`;
   $("pos").innerHTML=ps.length?`<tr><th>Symbol</th><th>Manage</th><th>Qty</th><th>Entry</th><th>Now</th><th>Stop</th><th>Target</th><th>P/L</th></tr>`+ps.map(([k,p])=>{const q=priceOf(k),now=q&&q.live?q.p:pxNow(k,p),r=p.entry?now/p.entry-1:0;return`<tr class="row" data-s="${esc(k)}" tabindex="0"><td><b>${esc(k)}</b>${p.trailing?' <span class="badge b-found" title="Trailing stop">TRAIL</span>':""}</td><td>${closeButtonHtml(k)}</td><td class="num">${p.qty.toFixed(3)}</td><td class="num">${fp(p.entry)}</td><td class="num" data-px="${esc(k)}">${fp(now)}</td><td class="num dn">${p.sl!=null?fp(p.sl):"-"}</td><td class="num up">${p.tp!=null?fp(p.tp):"-"}</td><td class="num ${cls(r)}" data-pl="${esc(k)}">${pct(r)}</td></tr>`}).join(""):`<tr><td colspan="8" class="empty">Nothing yet. Roman buys what passes his team's checks, plus one small trade a day.</td></tr>`;
   $("pos").querySelectorAll("tr.row").forEach(r=>r.onclick=e=>{if(e.target.closest&&e.target.closest("button"))return;pickSym(r.dataset.s)});
@@ -753,8 +753,8 @@ function renderExits(){const R=(S.exit_rules||{}),pr=R.profiles||{},nm={stock:"S
   const lines=Object.entries(pr).map(([k,v])=>`${nm[k]||k}: stop ${v.sl_dm} typical daily moves below entry (never tighter than ${(v.sl_min*100).toFixed(1)}% or wider than ${(v.sl_max*100).toFixed(0)}%), target ${v.rr}x the risk`+(v.be_r?`, stop moves to break-even once up ${v.be_r}x the risk`:`, no break-even move (it whips around too much)`)+(v.trail_dm?`, then a trailing stop follows ${v.trail_dm} daily moves below the high once the trade is up ${R.trail_before_target_r??0.5}x the risk`:""));
   if(R.explore)lines.push(`Daily no-coin-flip trade: stop ${Math.round((1-R.explore.sl_scale)*100)}% tighter, target only ${R.explore.rr}x the risk (take the money sooner)`);
   if(R.conviction)lines.push(`Trades with proven reasons: target ${R.conviction.rr_bonus} further out (let the good ones run)`);
-  const LM=R.limits||{};
-  if(LM.max_positions!=null||LM.max_exposure!=null)lines.push(`Trade capacity: up to ${LM.max_positions??12} open trades and ${Math.round((LM.max_exposure??0.75)*100)}% of the account invested. Close any trade at any time, in loss or profit, before its stop or target.`);
+  const LM=R.limits||{},caps=capacityLimits(S);
+  lines.push(`Trade capacity: up to ${caps.maxPositions} open trades and ${Math.round(caps.maxExposure*100)}% of the account invested. Close any trade at any time, in loss or profit, before its stop or target.`);
   if(LM.max_theme_exposure!=null||LM.max_theme_risk!=null)lines.push(`Shared risk limits: at most ${Math.round((LM.max_theme_exposure??0.25)*100)}% of the account in one sector or theme, and at most ${((LM.max_theme_risk??0.04)*100).toFixed(1)}% at risk there (measured from entry to stop)`);
   const TH=R.themes||{},thk=Object.keys(TH);
   if(thk.length)lines.push("Now by sector or theme: "+thk.map(k=>`${k} ${(TH[k].exposure*100).toFixed(1)}% invested, ${(TH[k].risk*100).toFixed(1)}% at risk`).join("; "));
@@ -831,11 +831,16 @@ function reply(q){q=q.toLowerCase();if(!S)return"Give me a sec, still loading.";
   if(hasWord(q,"hello","hi","g'day","gday"))return"G'day! Roman here. Ask me how I'm going.";
   if(hasWord(q,"position","positions","holding","holdings","own"))return pos.length?"I'm holding "+pos.join(", ")+".":"Nothing right now. Waiting for a good one.";
   if(hasWord(q,"close","cancel","exit")&&hasWord(q,"anytime","any time","can","could","how","before","even","loss","profit"))return"Yes. You can close any open trade at any time with /close SYMBOL or /closeall on Telegram, or tap Close on the dashboard. It sells at the last known price, even in loss or before its stop or target.";
+  if(hasWord(q,"limit","limits","slot","slots","capacity","exposure"))return`I can hold up to ${LIMITS.maxPositions} open trades and keep up to ${Math.round(LIMITS.maxExposure*100)}% of the account invested. Right now I have ${pos.length} open trade${pos.length===1?"":"s"}. You can close any trade at any time.`;
   if(hasWord(q,"stop","stops","target","targets")){const out=Object.entries(S.positions).filter(([,p])=>p.sl!=null).map(([k,p])=>`${k}: stop ${fp(p.sl)}, target ${fp(p.tp)}`);return out.length?"Here's where I'd sell: "+out.join("; ")+".":"Nothing open right now, so no stops or targets yet."}
   if(hasWord(q,"why","last trade","bought")){const l=S.log.filter(x=>x.includes("BUY")).pop();return l||"Haven't made a trade yet. Everything's got to pass my team first."}
   if(hasWord(q,"lesson","lessons","learn","learned"))return S.lessons||"Still collecting examples. Ask me again in a few days.";
   return`I've got ${money(eq)} left, that's ${((eq/S.start-1)*100).toFixed(1)}% vs where I started. ${pos.length} open trades. Ask me how I'm going, what I'm holding, where my stops are, or why I bought.`}
 // ---------- chat context (keep in sync with roman/chat.py) ----------
+// Single source for trade capacity across the dashboard cards, chat replies and chat context.
+// A test checks that it matches C.MAX_POSITIONS and C.MAX_EXPOSURE in roman/config.py.
+const LIMITS=Object.freeze({maxPositions:12,maxExposure:0.75});
+function capacityLimits(st){const pick=(v,base)=>typeof v==="number"&&Number.isFinite(v)?Math.max(base,v):base,s=(st&&st.exit_rules&&st.exit_rules.limits)||{};return{maxPositions:pick(s.max_positions,LIMITS.maxPositions),maxExposure:pick(s.max_exposure,LIMITS.maxExposure)}}
 const CTX_WORDS={
   trade:["trade","trades","trading","buy","buys","bought","sell","sells","sold","closed","close","history","pnl","profit","profits","loss","losses","why","today","yesterday","week"],
   risk:["risk","risks","limit","limits","theme","themes","sector","sectors","cap","caps","exposure","size","full size","diversify","diversified","concentration","invested"],
@@ -892,7 +897,10 @@ function ctxScorecard(){
 }
 function ctxRisk(){
   const er=(S.exit_rules&&typeof S.exit_rules==="object")?S.exit_rules:{};
-  return {limits:(er.limits&&typeof er.limits==="object"&&Object.keys(er.limits).length)?er.limits:null,themes:(er.themes&&typeof er.themes==="object"&&Object.keys(er.themes).length)?er.themes:null};
+  const raw=(er.limits&&typeof er.limits==="object"&&Object.keys(er.limits).length)?er.limits:null;
+  const limits=raw?{...raw}:{},caps=capacityLimits(S);
+  limits.max_positions=caps.maxPositions;limits.max_exposure=caps.maxExposure;
+  return {limits,themes:(er.themes&&typeof er.themes==="object"&&Object.keys(er.themes).length)?er.themes:null};
 }
 function ctxJournalSummary(){
   const rows=(Array.isArray(S.journal)?S.journal:[]).filter(e=>e&&typeof e==="object");
@@ -1037,7 +1045,7 @@ function ctx(q){
     heads_vs_tails:(S.experiment&&typeof S.experiment==="object")?S.experiment:{},
     recent_team_notes:(Array.isArray(S.log)?S.log:[]).slice(-3).map(x=>String(x).slice(0,300)),
     lifetime_memory:ctxLifetime(),
-    owner_controls:{can_close_any_trade_anytime:true,close_one:"/close SYMBOL on Telegram, or the Close button on the dashboard",close_all:"/closeall on Telegram, or Close all on the dashboard",close_price:"last known price, even in loss or before its stop or target",max_open_trades:12,max_invested:0.75}
+    owner_controls:{can_close_any_trade_anytime:true,close_one:"/close SYMBOL on Telegram, or the Close button on the dashboard",close_all:"/closeall on Telegram, or Close all on the dashboard",close_price:"last known price, even in loss or before its stop or target",max_open_trades:LIMITS.maxPositions,max_invested:LIMITS.maxExposure}
   };
   if(wants("risk"))out.risk=ctxRisk();
   if(wants("journal"))out.journal=ctxJournal();
@@ -1250,7 +1258,7 @@ function briefSummary(st,eqOverride){
   const start=st.start||0,ret=start?eq/start-1:null;
   const rows=Object.entries(positions).map(([s,p])=>{const q=p||{};const now=q.last!=null?q.last:q.entry;return{s,pl:q.entry&&now!=null?now/q.entry-1:0}});
   const sorted=rows.slice().sort((a,b)=>b.pl-a.pl),best=sorted[0],worst=sorted[sorted.length-1];
-  const limits=(st.exit_rules&&st.exit_rules.limits)||{},maxPos=limits.max_positions||12,free=Math.max(0,maxPos-rows.length);
+  const maxPos=capacityLimits(st).maxPositions,free=Math.max(0,maxPos-rows.length);
   let headline=st.paused?"Buying is paused":rows.length?`${rows.length} open trade${rows.length===1?"":"s"} \u00b7 ${free} slot${free===1?"":"s"} free`:"No open trades right now";
   if(st.dead)headline="Roman is out of money";
   const bits=[];
@@ -1268,13 +1276,12 @@ function briefSummary(st,eqOverride){
   return{headline,lead:bits.length?bits.join(". ")+".":"Paper account, no real money. Roman updates this on each heartbeat.",points:points.slice(0,4)};
 }
 function capacityInfo(st,eqOverride,invOverride){
-  if(!st||typeof st!=="object")return{open:0,maxPositions:12,free:12,exposure:0,maxExposure:0.75,roomCash:0,themes:{}};
+  if(!st||typeof st!=="object")return{open:0,...capacityLimits(null),free:LIMITS.maxPositions,exposure:0,roomCash:0,themes:{}};
   const positions=st.positions&&typeof st.positions==="object"?st.positions:{};
   const eq=typeof eqOverride==="number"?eqOverride:(typeof st.cash==="number"?st.cash:0)+Object.values(positions).reduce((a,p)=>a+(p&&p.qty||0)*(p&&p.last!=null?p.last:(p&&p.entry||0)),0);
   const inv=typeof invOverride==="number"?invOverride:Object.values(positions).reduce((a,p)=>a+(p&&p.qty||0)*(p&&p.last!=null?p.last:(p&&p.entry||0)),0);
-  const limits=(st.exit_rules&&st.exit_rules.limits)||{},maxPositions=limits.max_positions||12,maxExposure=limits.max_exposure!=null?limits.max_exposure:0.75;
-  const open=Object.keys(positions).length,exposure=eq>0?inv/eq:0;
-  return{open,maxPositions,free:Math.max(0,maxPositions-open),exposure,maxExposure,roomCash:Math.max(0,eq*maxExposure-inv),themes:(st.exit_rules&&st.exit_rules.themes)||{}};
+  const caps=capacityLimits(st),open=Object.keys(positions).length,exposure=eq>0?inv/eq:0;
+  return{open,...caps,free:Math.max(0,caps.maxPositions-open),exposure,roomCash:Math.max(0,eq*caps.maxExposure-inv),themes:(st.exit_rules&&st.exit_rules.themes)||{}};
 }
 function renderBrief(){const b=briefSummary(S,S?eqOf():undefined);const t=$("briefTitle");if(t)t.textContent=b.headline;const l=$("briefLead");if(l)l.textContent=b.lead;const u=$("briefPoints");if(u)u.innerHTML=b.points.map(x=>`<li>${esc(x)}</li>`).join("");}
 function renderCapacity(){const c=capacityInfo(S,S?eqOf():undefined,S?Object.entries(S.positions).reduce((a,[k,p])=>a+p.qty*pxNow(k,p),0):undefined),box=$("capacity");if(!box)return;
@@ -1424,10 +1431,10 @@ function ofcAge(){return S&&S.updated?(Date.now()-new Date(S.updated+"Z"))/60000
 function ofcMode(){return !S?"none":S.dead?"dead":ofcAge()>20?"sleep":"live"}
 // ---- one "case" = one stock the team is looking at, built from the saved data
 function ofcCase(sym){
-  const g=(S.signals||{})[sym],p=(S.positions||{})[sym],bt=(S.bt||{})[sym]||{},st=bt.stats,R=(S.exit_rules||{}).limits||{};
+  const g=(S.signals||{})[sym],p=(S.positions||{})[sym],bt=(S.bt||{})[sym]||{},st=bt.stats,caps=capacityLimits(S);
   const parts=g&&g.n?String(g.n).split(" | "):[],day=(S.updated||"").slice(0,10),opened=p?String(p.opened).slice(0,10):"";
   const n=g?(+g.r1)+(+g.r2)+(+g.c1):null,eq=eqOf(),inv=Object.values(S.positions||{}).reduce((a,q)=>a+q.qty*q.last,0),slots=Object.keys(S.positions||{}).length;
-  const maxS=R.max_positions||8,cap=R.max_exposure||.6,expo=eq?inv/eq:0,riskOk=slots<maxS&&expo+.1<=cap;
+  const maxS=caps.maxPositions,cap=caps.maxExposure,expo=eq?inv/eq:0,riskOk=slots<maxS&&expo+.1<=cap;
   const d=p?{k:opened===day?"buy":"hold",t:opened===day?"BOUGHT":"HOLDING"}:(g&&n===3)?{k:"ok",t:"APPROVED"}:{k:"skip",t:"SKIP"};
   const m={r1:g?!!g.r1:null,r2:g?!!g.r2:null,c1:g?!!g.c1:null,c2:riskOk,boss:d.k==="skip"?false:true};
   const r1t=parts[0]||"no supplier report yet",r2t=(parts[1]||"no flow/news report yet")+(g&&g.whale?` \u00b7 WHALE ${String(g.whale).toUpperCase()}`:"");

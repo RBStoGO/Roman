@@ -189,6 +189,38 @@ def test_chat_knows_owner_can_close_any_trade_anytime():
     assert "/close SYMBOL" in oc["close_one"] and "/closeall" in oc["close_all"]
 
 
+def test_chat_uses_new_limits_immediately_even_with_stale_saved_state():
+    from roman import chat
+    st = run.new_state()
+    st["exit_rules"] = {"limits": {"max_positions": 8, "max_exposure": 0.6,
+                                 "max_theme_exposure": 0.25, "max_theme_risk": 0.04},
+                        "themes": {"tech": {"n": 2, "exposure": 0.2, "risk": 0.02}}}
+    for sym in ("AAA", "BBB"):
+        A.trader_buy(st, sym, 100.0, 10000.0, NOW.isoformat(timespec="minutes"), [], _plan())
+    c = chat.context(st, "What are the risk limits and how many slots do you have?")
+    lim = c["risk"]["limits"]
+    assert lim["max_positions"] == 12 and lim["max_exposure"] == 0.75
+    assert lim["max_theme_exposure"] == 0.25 and lim["max_theme_risk"] == 0.04
+    assert c["risk"]["themes"]["tech"]["exposure"] == 0.2
+    assert c["owner_controls"]["max_open_trades"] == 12 and c["owner_controls"]["max_invested"] == 0.75
+    reply = chat.rules_reply(st, "How many slots and what is the exposure limit?")
+    assert "up to 12 open trades" in reply and "75%" in reply and "2 open trades" in reply
+    assert st["exit_rules"]["limits"]["max_positions"] == 8        # reading the data does not change the save
+    assert chat._risk_view({})["limits"] == {"max_positions": 12, "max_exposure": 0.75}
+    assert chat._risk_view({})["themes"] is None
+
+
+def test_dashboard_limits_constant_matches_backend_config():
+    html = HTML_PATH.read_text()
+    m = re.search(r"^const LIMITS=Object\.freeze\(\{maxPositions:(\d+),maxExposure:([0-9.]+)\}\);$", html, re.M)
+    assert m, "shared LIMITS constant not found"
+    assert int(m.group(1)) == C.MAX_POSITIONS
+    assert abs(float(m.group(2)) - C.MAX_EXPOSURE) < 1e-12
+    assert "Math.max(12" not in html and "Math.max(0.75" not in html and "Math.max(LIMITS" not in html
+    assert "up to 12 open trades" not in html and "max_open_trades:12" not in html
+    assert html.count("maxExposure:0.75") == 1 and html.count("capacityLimits(") >= 6
+
+
 def test_dashboard_has_ledger_layout_and_trade_controls():
     html = HTML_PATH.read_text()
     for marker in ('id="briefCard"', 'id="briefTitle"', 'id="briefPoints"', 'id="capacity"', 'id="themeBtn"',
@@ -204,7 +236,9 @@ def test_dashboard_has_ledger_layout_and_trade_controls():
 @pytest.mark.skipif(shutil.which("node") is None, reason="node not installed")
 def test_dashboard_js_brief_capacity_and_manual_close():
     html = HTML_PATH.read_text()
-    consts = "\n".join(re.search(r"^const " + n + r"=.*$", html, re.M).group(0) for n in ("esc", "money", "pct", "cls"))
+    shared = "\n".join(re.search(r"^" + p + r".*$", html, re.M).group(0)
+                       for p in (r"const LIMITS=", r"function capacityLimits\("))
+    consts = "\n".join(re.search(r"^const " + n + r"=.*$", html, re.M).group(0) for n in ("esc", "money", "pct", "cls")) + "\n" + shared
 
     def block(start, end):
         i = html.index(start)
@@ -228,10 +262,14 @@ const st={cash:60000,start:100000,
   exit_rules:{limits:{max_positions:12,max_exposure:0.75},
               themes:{tech:{exposure:0.25,risk:0.02},energy:{exposure:0.1,risk:0.01}}}};
 const b=briefSummary(st),c=capacityInfo(st);
+const stale={...st,exit_rules:{limits:{max_positions:8,max_exposure:0.6},themes:st.exit_rules.themes}};
+const sb=briefSummary(stale),sc=capacityInfo(stale);
 console.log(JSON.stringify({close:closeCommand("NVDA"),all:closeAllCommand(),spaced:closeCommand(" NVDA "),empty:closeCommand(""),
   btn:closeButtonHtml("AAPL"),url:telegramUrlFor("/close NVDA"),urlAll:telegramUrlFor(closeAllCommand()),
   first,second,headline:b.headline,lead:b.lead,points:b.points,open:c.open,maxPositions:c.maxPositions,
-  free:c.free,exposure:c.exposure,maxExposure:c.maxExposure,roomCash:c.roomCash,loaded:briefSummary(null).headline}));
+  free:c.free,exposure:c.exposure,maxExposure:c.maxExposure,roomCash:c.roomCash,loaded:briefSummary(null).headline,
+  staleHeadline:sb.headline,staleOpen:sc.open,staleMaxPositions:sc.maxPositions,staleFree:sc.free,
+  staleMaxExposure:sc.maxExposure,staleRoomCash:sc.roomCash}));
 '''
     proc = subprocess.run(["node", "-e", js], capture_output=True, text=True, timeout=15)
     assert proc.returncode == 0, proc.stderr
@@ -251,3 +289,31 @@ console.log(JSON.stringify({close:closeCommand("NVDA"),all:closeAllCommand(),spa
     assert abs(out["exposure"] - 15500 / 75500) < 1e-9 and out["maxExposure"] == 0.75
     assert abs(out["roomCash"] - (75500 * 0.75 - 15500)) < 1e-6
     assert out["loaded"] == "Roman's read"
+    assert out["staleHeadline"] == "2 open trades \u00b7 10 slots free"
+    assert out["staleOpen"] == 2 and out["staleMaxPositions"] == 12 and out["staleFree"] == 10
+    assert out["staleMaxExposure"] == 0.75
+    assert abs(out["staleRoomCash"] - (75500 * 0.75 - 15500)) < 1e-6
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node not installed")
+def test_dashboard_chat_context_shows_new_limits_immediately():
+    html = HTML_PATH.read_text()
+    i = html.index("function ctxRisk(){")
+    j = html.index("\nfunction ctxJournalSummary(){", i)
+    fn = html[i:j]
+    js = (
+        re.search(r"^const LIMITS=.*$", html, re.M).group(0) + "\n"
+        + re.search(r"^function capacityLimits\(.*$", html, re.M).group(0) + "\n"
+        + "let S={exit_rules:{limits:{max_positions:8,max_exposure:0.6,max_theme_exposure:0.25,max_theme_risk:0.04},"
+        "themes:{tech:{n:2,exposure:0.2,risk:0.02}}}};\n"
+        + fn + "\n"
+        "const stale=ctxRisk();S={};const empty=ctxRisk();"
+        "console.log(JSON.stringify({stale,empty}));"
+    )
+    proc = subprocess.run(["node", "-e", js], capture_output=True, text=True, timeout=15)
+    assert proc.returncode == 0, proc.stderr
+    out = json.loads(proc.stdout)
+    assert out["stale"]["limits"] == {"max_positions": 12, "max_exposure": 0.75,
+                                     "max_theme_exposure": 0.25, "max_theme_risk": 0.04}
+    assert out["stale"]["themes"]["tech"]["exposure"] == 0.2
+    assert out["empty"] == {"limits": {"max_positions": 12, "max_exposure": 0.75}, "themes": None}

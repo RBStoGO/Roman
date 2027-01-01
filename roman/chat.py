@@ -56,6 +56,10 @@ def rules_reply(st, q):
     if _has(q, "close", "cancel", "exit") and _has(q, "anytime", "any time", "can", "could", "how", "before", "even", "loss", "profit"):
         return ("Yes. You can close any open trade at any time with /close SYMBOL or /closeall on Telegram, or tap Close on the dashboard. "
                 "It sells at the last known price, even in loss or before its stop or target.")
+    if _has(q, "limit", "limits", "slot", "slots", "capacity", "exposure"):
+        n = len(pos)
+        return (f"I can hold up to {C.MAX_POSITIONS} open trades and keep up to {int(C.MAX_EXPOSURE * 100)}% of the account invested. "
+                f"Right now I have {n} open trade{'' if n == 1 else 's'}. You can close any trade at any time.")
     if _has(q, "why", "last trade", "bought"):
         buys = [x for x in st["log"] if "BUY" in x]
         return buys[-1][:600] if buys else "Haven't made a trade yet. Everything has to pass my team first."
@@ -135,7 +139,11 @@ def _scorecard_view(st):
 
 def _risk_view(st):
     er = st.get("exit_rules") if isinstance(st.get("exit_rules"), dict) else {}
-    limits = er.get("limits") if isinstance(er.get("limits"), dict) and er.get("limits") else None
+    raw = er.get("limits") if isinstance(er.get("limits"), dict) and er.get("limits") else None
+    limits = dict(raw) if isinstance(raw, dict) else {}
+    for key, floor in (("max_positions", C.MAX_POSITIONS), ("max_exposure", C.MAX_EXPOSURE)):
+        saved = limits.get(key)
+        limits[key] = max(saved, floor) if _num(saved) else floor
     themes = er.get("themes") if isinstance(er.get("themes"), dict) and er.get("themes") else None
     return {"limits": limits, "themes": themes}
 
