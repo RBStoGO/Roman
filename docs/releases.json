@@ -148,6 +148,17 @@
    "notes": "New warm-paper Ledger dashboard with an answer-first overview, capacity card, light and dark themes, command palette, and Close buttons on every open trade. Roman can close any one trade at any time, in profit or loss and before its stop or target, from Telegram (/close SYMBOL or its button) or from the dashboard. He can hold up to 12 trades with a 75% invested limit, and a trailing stop now locks in gains near the target.",
    "done": [],
    "declined": []
+  },
+  {
+   "version": "2027-01-02-requests",
+   "date": "2027-01-02",
+   "notes": "Roman's latest requests were checked against the bot and are already built: bad tickers are rejected before any price call, price data falls back through Yahoo, Stooq and StockAnalysis, and every stop is scaled to the stock's typical daily swing. The dashboard now shows these requests as done.",
+   "done": [
+    "Implement data source fallback validation",
+    "Add volatility-based stop loss",
+    "Integrate alternative price provider"
+   ],
+   "declined": []
   }
  ]
 }
