@@ -218,7 +218,7 @@ def test_dashboard_limits_constant_matches_backend_config():
     assert abs(float(m.group(2)) - C.MAX_EXPOSURE) < 1e-12
     assert "Math.max(12" not in html and "Math.max(0.75" not in html and "Math.max(LIMITS" not in html
     assert "up to 12 open trades" not in html and "max_open_trades:12" not in html
-    assert html.count("maxExposure:0.75") == 1 and html.count("capacityLimits(") >= 6
+    assert html.count("maxExposure:0.75") == 1 and "capacityLimits" not in html
 
 
 def test_dashboard_has_ledger_layout_and_trade_controls():
@@ -236,9 +236,8 @@ def test_dashboard_has_ledger_layout_and_trade_controls():
 @pytest.mark.skipif(shutil.which("node") is None, reason="node not installed")
 def test_dashboard_js_brief_capacity_and_manual_close():
     html = HTML_PATH.read_text()
-    shared = "\n".join(re.search(r"^" + p + r".*$", html, re.M).group(0)
-                       for p in (r"const LIMITS=", r"function capacityLimits\("))
-    consts = "\n".join(re.search(r"^const " + n + r"=.*$", html, re.M).group(0) for n in ("esc", "money", "pct", "cls")) + "\n" + shared
+    consts = "\n".join(re.search(r"^const " + n + r"=.*$", html, re.M).group(0)
+                       for n in ("esc", "money", "pct", "cls", "LIMITS"))
 
     def block(start, end):
         i = html.index(start)
@@ -303,7 +302,6 @@ def test_dashboard_chat_context_shows_new_limits_immediately():
     fn = html[i:j]
     js = (
         re.search(r"^const LIMITS=.*$", html, re.M).group(0) + "\n"
-        + re.search(r"^function capacityLimits\(.*$", html, re.M).group(0) + "\n"
         + "let S={exit_rules:{limits:{max_positions:8,max_exposure:0.6,max_theme_exposure:0.25,max_theme_risk:0.04},"
         "themes:{tech:{n:2,exposure:0.2,risk:0.02}}}};\n"
         + fn + "\n"

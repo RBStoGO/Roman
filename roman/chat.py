@@ -141,9 +141,8 @@ def _risk_view(st):
     er = st.get("exit_rules") if isinstance(st.get("exit_rules"), dict) else {}
     raw = er.get("limits") if isinstance(er.get("limits"), dict) and er.get("limits") else None
     limits = dict(raw) if isinstance(raw, dict) else {}
-    for key, floor in (("max_positions", C.MAX_POSITIONS), ("max_exposure", C.MAX_EXPOSURE)):
-        saved = limits.get(key)
-        limits[key] = max(saved, floor) if _num(saved) else floor
+    limits["max_positions"] = C.MAX_POSITIONS
+    limits["max_exposure"] = C.MAX_EXPOSURE
     themes = er.get("themes") if isinstance(er.get("themes"), dict) and er.get("themes") else None
     return {"limits": limits, "themes": themes}
 
